@@ -1,0 +1,57 @@
+{
+  "name": "@local/dsh-resume-workbench",
+  "version": "0.6.1",
+  "private": true,
+  "description": "A Windows-only resume workbench inside DSH with structured career facts, evidence-gated skill labels, per-job resume generation, and traceable local delivery records.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liubang-68/dsh-resume-workbench.git"
+  },
+  "homepage": "https://github.com/liubang-68/dsh-resume-workbench#readme",
+  "bugs": {
+    "url": "https://github.com/liubang-68/dsh-resume-workbench/issues"
+  },
+  "type": "module",
+  "os": [
+    "win32"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.5"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/*.js",
+    "templates/*.json",
+    "templates/*.md",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL.md",
+    "docs/PROFICIENCY.md",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-commands"
+      ]
+    }
+  }
+}

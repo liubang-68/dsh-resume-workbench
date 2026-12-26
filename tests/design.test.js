@@ -1,0 +1,83 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const clientPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'client.js')
+const source = fs.readFileSync(clientPath, 'utf8')
+const cssStart = source.indexOf('const CSS = `')
+const cssEnd = source.indexOf('    return {', cssStart)
+const css = source.slice(cssStart, cssEnd)
+
+test('暖纸档案使用固定的暖色纸面与已安装的开源中文字体', () => {
+  assert.ok(cssStart > 0 && cssEnd > cssStart, '应找得到唯一的主样式表')
+  for (const token of [
+    '--rw-paper: #FAF9F5', '--rw-sheet: #FFFDF9', '--rw-panel: #F5F0E8', '--rw-ink: #141413',
+    '--rw-muted: #6C6A64', '--rw-coral: #CC785C', '--rw-accent: #A14E34',
+    '--rw-success: #3F6B5C', '--rw-warning: #8A5A20', '--rw-error: #9A3E2E',
+  ]) assert.ok(css.includes(token), `缺少设计变量 ${token}`)
+  assert.match(css, /color-scheme:\s*light/)
+  assert.match(css, /"Noto Serif SC"/)
+  assert.match(css, /"Noto Sans SC"/)
+  assert.doesNotMatch(css, /@font-face|@import|fonts\.googleapis|--dsw-alias-/)
+  assert.equal(source.includes('CSS + EXTRA'), false, '不应把旧样式作为后置补丁留在新设计里')
+  assert.equal(source.includes('const EXTRA'), false)
+})
+
+test('主样式表括号配对，包含装订栏、纸页、抽屉和减少动效的规则', () => {
+  let balance = 0
+  let minimum = 0
+  for (const char of css) {
+    if (char === '{') balance += 1
+    if (char === '}') { balance -= 1; minimum = Math.min(minimum, balance) }
+  }
+  assert.equal(balance, 0)
+  assert.equal(minimum, 0)
+  for (const selector of [
+    '.rw-stage', '.rw-binder', '.rw-brand', '.rw-workspace', '.rw-cover-card', '.rw-basic-fields',
+    '.rw-skill-groups', '.rw-skill-group', '.rw-fact-more', '.rw-editor-panel',
+    '.rw-editor-actions', '.rw-toast', '.rw-level-option', '.rw-level-requirement', '.rw-level-check',
+    '.rw-level-guide', '.rw-level-guide-item', '.rw-level-gap', '.rw-level.is-unrated',
+  ]) assert.ok(css.includes(selector), `缺少样式 ${selector}`)
+  assert.match(css, /@container rw-stage \(max-width: 980px\)/)
+  assert.match(css, /@container rw-stage \(max-width: 720px\)/)
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/)
+  assert.match(css, /\.rw-editor-head\s*\{[^}]*var\(--dsh-frame-top-clearance, 0px\)/)
+})
+
+test('新布局保留三个栏目、抽屉语义及原有关键操作入口', () => {
+  for (const marker of [
+    "const header = h('header', { className: 'rw-brand' }", "className: 'rw-binder'",
+    "className: 'rw-stage'", "className: 'rw-workspace'", "rw-form-card rw-cover-card", "className: 'rw-skill-groups'",
+    "'aria-label': '简历工作台功能'", "'aria-current':", "'aria-expanded': Boolean(expandedFacts[factKey])",
+    "setExpandedFacts(prev => ({ ...prev, [factKey]: !prev[factKey] }))",
+    'save_basics', 'save_profile_entry', 'save_photo', 'edit_material',
+    'archive_entity', 'restore_entity', 'archive_fact', 'restore_fact', 'add_correction',
+    '高级：整份 JSON', '保存修改', '添加更正事实', '已停用的教育经历',
+  ]) {
+    assert.ok(source.includes(marker), `界面标记或原有入口丢失：${marker}`)
+  }
+})
+
+test('展开事实只改变当前显示，不写入或升级任何持久化数据', () => {
+  assert.match(source, /const \[expandedFacts, setExpandedFacts\] = useState\(\{\}\)/)
+  assert.match(source, /const showAllFacts = Boolean\(query\.trim\(\)\) \|\| Boolean\(expandedFacts\[factKey\]\)/)
+  assert.match(source, /const shownFacts = showAllFacts \? facts : facts\.slice\(0, 3\)/)
+  for (const forbidden of ['save_expanded', 'factExpansion']) {
+    assert.equal(source.includes(forbidden), false, `显示状态不应进入持久化：${forbidden}`)
+  }
+})
+
+test('熟练度编辑器用四阶加未评级，说明随选择展开，证据状态与卡片徽标可读且不混入待确认', () => {
+  for (const marker of [
+    "const choices = [unrated, ...levels]", "type: 'radio', name: 'rw-skill-level'", 'className: `rw-level-option',
+    '面试中常被问到：', '待补证据', '已保存自评', '暂不评级', '旧标签待校准', '待补证据：关联能直接支撑',
+    '熟练度怎么选？', '展开标准', '收起标准', "className: 'rw-level-choice-detail'", 'className: `rw-level-check', "h(SkillLevelBadge, { skill: s, view:",
+  ]) assert.ok(source.includes(marker), `熟练度界面标记丢失：${marker}`)
+  assert.ok(source.includes('proficiency: state.proficiency') && source.includes('(state.skillViews || {})[editor.item.id]'))
+  assert.doesNotMatch(source, /'了解基础'|熟练度未注明|不要为了好看抬高熟练度/)
+  assert.match(css, /\.rw-level-option:has\(input:focus-visible\)\s*\{[^}]*outline:/)
+  assert.match(css, /\.rw-level-check\.is-warn\s*\{[^}]*var\(--rw-warning-soft\)/)
+  assert.match(css, /\.rw-level-guide summary\s*\{[^}]*cursor:\s*pointer/)
+})

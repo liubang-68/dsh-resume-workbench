@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="简历工作台">
+  <defs>
+    <linearGradient id="page" x1="12" y1="6" x2="52" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="6" width="40" height="52" rx="10" fill="url(#page)"/>
+  <rect x="20" y="17" width="20" height="3" rx="1.5" fill="#fff" opacity=".96"/>
+  <rect x="20" y="27" width="24" height="3" rx="1.5" fill="#fff" opacity=".82"/>
+  <rect x="20" y="37" width="17" height="3" rx="1.5" fill="#fff" opacity=".82"/>
+  <rect x="20" y="47" width="11" height="3" rx="1.5" fill="#fff" opacity=".66"/>
+  <circle cx="47" cy="46" r="11" fill="#0f2d6b"/>
+  <path d="M47 39.5l1.8 4.7 4.7 1.8-4.7 1.8-1.8 4.7-1.8-4.7-4.7-1.8 4.7-1.8z" fill="#fff"/>
+</svg>

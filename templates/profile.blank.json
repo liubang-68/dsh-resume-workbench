@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 2,
+  "title": "个人信息",
+  "description": "简历工作台的个人事实来源。只填写本人确认过的真实身份、教育、证书和荣誉；生成简历时只使用 confirmed 且 show!==false 的内容。",
+  "basics": {
+    "name": {
+      "value": "",
+      "show": true,
+      "sources": ["manual"]
+    },
+    "phone": {
+      "value": "",
+      "show": true,
+      "sources": ["manual"]
+    },
+    "email": {
+      "value": "",
+      "show": true,
+      "sources": ["manual"]
+    },
+    "birth": {
+      "value": "",
+      "show": true,
+      "sources": ["manual"]
+    },
+    "gender": {
+      "value": "",
+      "show": true,
+      "sources": ["manual"]
+    },
+    "hometown": {
+      "value": "",
+      "show": true,
+      "sources": ["manual"]
+    },
+    "maritalStatus": "",
+    "politicalStatus": "",
+    "photo": "",
+    "showPhoto": false,
+    "photoMeta": {}
+  },
+  "education": [],
+  "credentials": [],
+  "honors": [],
+  "conflicts": [],
+  "revision": 0,
+  "updatedAt": ""
+}

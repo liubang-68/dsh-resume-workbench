@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "title": "职业素材库",
+  "revision": 0,
+  "updatedAt": "",
+  "description": "简历工作台的唯一职业证据来源：技能、能力、项目和经历事实各自只存一份，同一项目的不同角色作为视角引用事实 ID。只填写确认过的真实内容。",
+  "sources": {
+    "manual": {
+      "label": "本人补充"
+    }
+  },
+  "skills": [],
+  "abilities": [],
+  "projects": [],
+  "experiences": [],
+  "conflicts": []
+}

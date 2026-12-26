@@ -1,0 +1,29 @@
+# Dependencies, caches and local build output
+node_modules/
+coverage/
+.cache/
+*.tgz
+*.log
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Secrets and local environment overrides
+.env
+.env.*
+*.pem
+*.key
+
+# Never commit personal resume data or generated delivery records.
+# The installable plugin lives in this directory; user data belongs on the
+# user's Desktop and must stay outside version control.
+我的简历工作台/
+简历夹/
+资料库/
+投递记录/
+归档/
+工作台数据/
+**/resume.pdf

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Resume workbench",
+      "description": "Keep one confirmed fact library from DSH's left sidebar. Projects keep one canonical set of facts with reusable role perspectives. First use creates your own resume workspace on the Desktop and registers it in DSH. Paste a job description and the current session selects evidence, writes the resume, and stores a one-page PDF in its own application record.",
+    "detail": "docs/DETAIL.md"
+  }
+}
