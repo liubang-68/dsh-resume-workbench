@@ -11,7 +11,8 @@ import {
 import { buildOutputName, makeRecordFolderName, basicValue } from '../lib/naming.js'
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates')
-function tempDir(t) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-layout-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir }
+// Resolve Windows 8.3 aliases such as RUNNER~1 so expectations match production's canonical paths.
+function tempDir(t) { const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-layout-'))); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir }
 
 test('桌面解析使用 Windows 已知文件夹并接受中文重定向路径', t => {
   const base = tempDir(t); const desktop = path.join(base, 'OneDrive', '桌面 中文'); fs.mkdirSync(desktop, { recursive: true })

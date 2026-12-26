@@ -43,7 +43,7 @@ function harness(registry) {
 }
 
 test('新安装 Host：桌面初始化、自动登记、只写事实源、任务落在独立投递目录、移除后可显式重登记', async t => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-host-')); const desktop = path.join(base, '桌面'); fs.mkdirSync(desktop)
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-host-'))); const desktop = path.join(base, '桌面'); fs.mkdirSync(desktop)
   const oldEnv = process.env.RESUME_WORKBENCH_TEST_DESKTOP
   process.env.RESUME_WORKBENCH_TEST_DESKTOP = desktop
   t.after(() => { if (oldEnv === undefined) delete process.env.RESUME_WORKBENCH_TEST_DESKTOP; else process.env.RESUME_WORKBENCH_TEST_DESKTOP = oldEnv; fs.rmSync(base, { recursive: true, force: true }) })
@@ -96,7 +96,7 @@ test('新安装 Host：桌面初始化、自动登记、只写事实源、任务
 })
 
 test('旧版运行时不创建新目录；工作区登记失败不阻塞资料，稍后可重试', async t => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-host-legacy-')); const desktop = path.join(base, '桌面'); fs.mkdirSync(desktop)
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-host-legacy-'))); const desktop = path.join(base, '桌面'); fs.mkdirSync(desktop)
   const oldRoot = path.join(desktop, '简历夹'); const oldWork = path.join(oldRoot, '简历工作台'); fs.mkdirSync(oldWork, { recursive: true })
   fs.writeFileSync(path.join(oldWork, '个人信息.json'), JSON.stringify({ schemaVersion: 2, basics: { name: { value: '旧用户' } }, education: [], credentials: [], honors: [], conflicts: [], revision: 3 }))
   fs.writeFileSync(path.join(oldWork, '职业素材库.json'), JSON.stringify({ schemaVersion: 2, sources: {}, skills: [], abilities: [], projects: [], experiences: [], conflicts: [], revision: 4 }))
@@ -116,7 +116,7 @@ test('旧版运行时不创建新目录；工作区登记失败不阻塞资料�
 })
 
 test('显式迁移 Host：新根登记成功后才移除旧登记，运行时切到 v3 且事实不变', async t => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-host-switch-')); const desktop = path.join(base, '桌面'); fs.mkdirSync(desktop)
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-host-switch-'))); const desktop = path.join(base, '桌面'); fs.mkdirSync(desktop)
   const oldRoot = path.join(desktop, '简历夹'); const oldWork = path.join(oldRoot, '简历工作台'); fs.mkdirSync(oldWork, { recursive: true })
   const profileText = JSON.stringify({ schemaVersion: 2, basics: { name: { value: '迁移用户' } }, education: [], credentials: [], honors: [], conflicts: [], revision: 5 })
   const materialText = JSON.stringify({ schemaVersion: 2, sources: {}, skills: [], abilities: [], projects: [], experiences: [], conflicts: [], revision: 6 })

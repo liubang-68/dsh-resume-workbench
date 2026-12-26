@@ -8,7 +8,8 @@ import { DEFAULT_ROOT_NAME, createLayout, isDirectory, hashFile, readState, loca
 import { migrateLegacyFiles } from '../lib/migrate.js'
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates')
-function tempDir(t) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-migrate-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir }
+// Resolve Windows 8.3 aliases so expected paths are comparable with canonical runtime paths.
+function tempDir(t) { const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-migrate-'))); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir }
 function writeJson(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`) }
 
 function fixture(t) {

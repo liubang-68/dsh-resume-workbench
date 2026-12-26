@@ -38,7 +38,7 @@ function harness() {
 }
 
 async function setup(t) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-editing-')), desktop = path.join(base, '桌面'); fs.mkdirSync(desktop)
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-editing-'))), desktop = path.join(base, '桌面'); fs.mkdirSync(desktop)
   const oldEnv = process.env.RESUME_WORKBENCH_TEST_DESKTOP
   process.env.RESUME_WORKBENCH_TEST_DESKTOP = desktop
   t.after(() => { if (oldEnv === undefined) delete process.env.RESUME_WORKBENCH_TEST_DESKTOP; else process.env.RESUME_WORKBENCH_TEST_DESKTOP = oldEnv; fs.rmSync(base, { recursive: true, force: true }) })
