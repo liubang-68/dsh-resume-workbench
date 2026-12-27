@@ -110,3 +110,29 @@ test('保存回执是短时可关闭的提示，且层级低于编辑抽屉和�
   assert.doesNotMatch(source, /setNotice\(/)
   assert.doesNotMatch(source, /const refresh = useCallback/)
 })
+
+test('Star 邀请是装订栏底部的暖纸书签，不悬浮、不抢占主操作', () => {
+  for (const selector of [
+    '.rw-binder-bottom', '.rw-star-invite', '.rw-star-mark', '.rw-star-title', '.rw-star-text',
+    '.rw-star-link', '.rw-star-dismiss', '.rw-star-compact', '.rw-star-compact-link', '.rw-star-compact-close',
+  ]) assert.ok(css.includes(selector), `缺少 Star 邀请样式 ${selector}`)
+  assert.match(css, /\.rw-binder-bottom\s*\{[^}]*margin-top:\s*auto/)
+  assert.match(css, /\.rw-star-invite\s*\{[^}]*position:\s*relative/)
+  assert.doesNotMatch(css, /\.rw-star-invite\s*\{[^}]*(position:\s*(fixed|absolute)|z-index)/, '邀请应随装订栏排版，不做悬浮层')
+  assert.match(css, /\.rw-star-link\s*\{[^}]*min-height:\s*36px/)
+  assert.match(css, /\.rw-star-dismiss\s*\{[^}]*width:\s*36px[^}]*height:\s*36px/)
+  assert.match(css, /\.rw-star-compact-link\s*\{[^}]*min-height:\s*36px/)
+  assert.match(css, /\.rw-star-compact-close\s*\{[^}]*width:\s*36px[^}]*height:\s*36px/)
+
+  const wideStart = css.indexOf('@container rw-stage (max-width: 980px)')
+  const narrowStart = css.indexOf('@container rw-stage (max-width: 720px)')
+  const smallStart = css.indexOf('@container rw-stage (max-width: 420px)')
+  assert.ok(wideStart > 0 && narrowStart > wideStart && smallStart > narrowStart)
+  const wide = css.slice(wideStart, narrowStart)
+  const narrow = css.slice(narrowStart, smallStart)
+  assert.match(wide, /\.rw-star-invite\s*\{[^}]*flex-direction:\s*row/)
+  assert.match(narrow, /\.rw-star-text\s*\{[^}]*order:\s*3[^}]*flex:\s*1 1 100%/)
+  assert.match(narrow, /\.rw-star-link\s*\{[^}]*order:\s*4[^}]*flex:\s*1 1 100%/)
+  assert.ok(source.includes("h('div', { className: 'rw-binder-bottom' }, starInvite, binderFoot)"))
+  assert.ok(source.includes("className: 'rw-star-text' }, '让更多求职者发现它。'"))
+})

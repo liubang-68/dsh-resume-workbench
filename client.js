@@ -6,8 +6,20 @@ window.__ModuleLoader__.load({
     const { useState, useEffect } = React
     const PANEL_ID = 'resume-workbench'
     const STORE_KEY = 'rw.lastSessionId'
+    const REPO_URL = 'https://github.com/liubang-68/dsh-resume-workbench'
+    const STAR_INVITE_KEY = 'rw.githubStar.v1'
     let lastSessionId
     try { lastSessionId = window.localStorage.getItem(STORE_KEY) || undefined } catch { lastSessionId = undefined }
+    function readStarInviteState() {
+      try {
+        const value = window.localStorage.getItem(STAR_INVITE_KEY)
+        return value === 'compact' || value === 'hidden' ? value : 'invite'
+      } catch { return 'invite' }
+    }
+    function writeStarInviteState(value) {
+      if (value !== 'compact' && value !== 'hidden') return false
+      try { window.localStorage.setItem(STAR_INVITE_KEY, value); return true } catch { return false }
+    }
 
     function toBase64Url(text) {
       const bytes = new TextEncoder().encode(text)
@@ -39,6 +51,7 @@ window.__ModuleLoader__.load({
       if (name === 'doc') return h('svg', common, h('path', { d: 'M6 3h8l4 4v14H6Z' }), h('path', { d: 'M14 3v5h4M9 12h6M9 16h6' }))
       if (name === 'warning') return h('svg', common, h('path', { d: 'M12 3 2.5 20h19ZM12 9v5M12 17h.01' }))
       if (name === 'check') return h('svg', common, h('path', { d: 'm5 12 4 4L19 6' }))
+      if (name === 'star') return h('svg', common, h('path', { d: 'm12 3.2 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z', fill: 'currentColor', strokeWidth: 1.2 }))
       if (name === 'user') return h('svg', common, h('circle', { cx: 12, cy: 8, r: 4 }), h('path', { d: 'M4 21a8 8 0 0 1 16 0' }))
       if (name === 'edit') return h('svg', common, h('path', { d: 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4' }))
       if (name === 'plus') return h('svg', common, h('path', { d: 'M12 5v14M5 12h14' }))
@@ -145,6 +158,18 @@ window.__ModuleLoader__.load({
         h(Icon, { name: isError ? 'warning' : 'book', size: 17 }),
         h('div', { className: 'rw-page-notice-text', role: isError ? 'alert' : 'status', 'aria-live': isError ? 'assertive' : 'polite', 'aria-atomic': true }, message),
         h('button', { type: 'button', className: 'rw-notice-close', onClick: onClose, 'aria-label': '关闭提示', title: '关闭提示' }, '×'))
+    }
+
+    function StarInvite({ state, onVisit, onDismiss }) {
+      if (state === 'compact') return h('div', { className: 'rw-star-compact' },
+        h('a', { className: 'rw-star-compact-link', href: REPO_URL, target: '_blank', rel: 'noopener noreferrer', 'aria-label': '在 GitHub 打开简历工作台仓库（在新窗口打开）' }, h(Icon, { name: 'star', size: 13 }), 'GitHub', h('span', { className: 'rw-star-arrow', 'aria-hidden': true }, '↗')),
+        h('button', { type: 'button', className: 'rw-star-compact-close', onClick: onDismiss, 'aria-label': '隐藏 GitHub 链接', title: '隐藏 GitHub 链接' }, '×'))
+      return h('section', { className: 'rw-star-invite', 'aria-label': '喜欢这份工作台？' },
+        h('span', { className: 'rw-star-mark', 'aria-hidden': true }, h(Icon, { name: 'star', size: 15 })),
+        h('strong', { className: 'rw-star-title' }, '喜欢这份工作台？'),
+        h('p', { className: 'rw-star-text' }, '让更多求职者发现它。'),
+        h('a', { className: 'rw-star-link', href: REPO_URL, target: '_blank', rel: 'noopener noreferrer', onClick: onVisit, 'aria-label': '去 GitHub 为简历工作台点 Star（在新窗口打开）' }, '去 GitHub 点 Star ', h('span', { className: 'rw-star-arrow', 'aria-hidden': true }, '↗')),
+        h('button', { type: 'button', className: 'rw-star-dismiss', onClick: onDismiss, 'aria-label': '不再显示 GitHub Star 邀请', title: '不再显示' }, '×'))
     }
 
     function EvidencePicker({ material, selected, onChange, disabled = false }) {
@@ -471,6 +496,7 @@ window.__ModuleLoader__.load({
       const [form, setForm] = useState({ role: '', company: '', jd: '' })
       const [submitError, setSubmitError] = useState('')
       const [opening, setOpening] = useState('')
+      const [starInviteState, setStarInviteState] = useState(readStarInviteState)
       const sid = lastSessionId
       const editorPanelRef = React.useRef(null)
       const editorReturnFocusRef = React.useRef(null)
@@ -548,6 +574,7 @@ window.__ModuleLoader__.load({
       const sessionName = sessionSummary ? (sessionSummary.displayTitle || sessionSummary.title || '当前会话') : '未找到上次会话'
       const workspaceName = state && state.root ? state.root.split(/[\\/]/).filter(Boolean).pop() : '未读取'
       function refresh() { dismissToast(); setActionError(''); setReload(n => n + 1) }
+      function updateStarInvite(value) { setStarInviteState(value); writeStarInviteState(value) }
       const updateForm = (field, value) => setForm(prev => ({ ...prev, [field]: value }))
 
       async function act(action, payload, okText, okOptions = {}) {
@@ -650,6 +677,7 @@ window.__ModuleLoader__.load({
       const binderFoot = h('div', { className: 'rw-binder-foot' },
         h('span', { className: 'rw-local-badge' }, h('span', { className: 'rw-pulse' }), '事实库 · DSH 生成'),
         h('button', { type: 'button', className: 'rw-icon-button', onClick: refresh, disabled: loading, title: '重新读取资料库和任务状态', 'aria-label': '刷新工作台' }, h(Icon, { name: 'refresh', size: 15 }), h('span', null, '刷新')))
+      const starInvite = h(StarInvite, { state: starInviteState, onVisit: () => updateStarInvite('compact'), onDismiss: () => updateStarInvite('hidden') })
       const tabs = h('nav', { className: 'rw-tabs', 'aria-label': '简历工作台功能' },
         h('button', { type: 'button', className: `rw-tab${tab === 'personal' ? ' is-active' : ''}`, onClick: () => setTab('personal'), 'aria-current': tab === 'personal' ? 'page' : undefined }, h(Icon, { name: 'user', size: 17 }), '个人信息'),
         h('button', { type: 'button', className: `rw-tab${tab === 'material' ? ' is-active' : ''}`, onClick: () => setTab('material'), 'aria-current': tab === 'material' ? 'page' : undefined }, h(Icon, { name: 'book', size: 17 }), '职业素材库', h('span', { className: 'rw-tab-count' }, state ? ['skills', 'abilities', 'projects', 'experiences'].reduce((total, key) => total + state.material[key].filter(item => !item.archivedAt).length, 0) : 0)),
@@ -824,7 +852,7 @@ window.__ModuleLoader__.load({
         guidance ? h(PageNotice, { key: `guidance-${guidance.id}`, message: guidance.message, onClose: () => setGuidance(null) }) : null,
         actionError ? h(PageNotice, { key: 'action-error', tone: 'error', message: actionError, onClose: () => setActionError('') }) : null,
         loadError && state ? h(PageNotice, { key: 'refresh-error', tone: 'error', message: loadError, onClose: () => setLoadError('') }) : null)
-      return h('div', { className: 'rw-root', onMouseMove: trackToastPointer, onMouseLeave: () => toastTimerRef.current.resume('hover') }, h('style', null, CSS), h('div', { className: 'rw-stage' }, h('div', { className: 'rw-shell' }, h('aside', { className: 'rw-binder' }, header, tabs, binderFoot), h('main', { className: 'rw-workspace' }, statusBanner, pageNotices, body))), modalNode, editorNode,
+      return h('div', { className: 'rw-root', onMouseMove: trackToastPointer, onMouseLeave: () => toastTimerRef.current.resume('hover') }, h('style', null, CSS), h('div', { className: 'rw-stage' }, h('div', { className: 'rw-shell' }, h('aside', { className: 'rw-binder' }, header, tabs, h('div', { className: 'rw-binder-bottom' }, starInvite, binderFoot)), h('main', { className: 'rw-workspace' }, statusBanner, pageNotices, body))), modalNode, editorNode,
         toast && !editor && !modal ? h('div', {
           key: toast.id, ref: toastRef, className: 'rw-alert rw-alert-ok rw-toast',
           onFocus: e => { toastFocusOriginRef.current = e.relatedTarget; toastTimerRef.current.pause('focus') },
@@ -903,7 +931,23 @@ window.__ModuleLoader__.load({
       .rw-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 23px; height: 20px; margin-left: auto; padding: 0 6px; border-radius: 999px; color: var(--rw-muted); background: rgba(122, 95, 68, .09); font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
       .rw-tab.is-active .rw-tab-count { color: var(--rw-accent); background: var(--rw-accent-soft); }
       .rw-tab-dot { margin-left: auto; padding: 1px 5px; border: 1px solid #CFB09F; border-radius: 999px; color: var(--rw-accent); font-size: 11px; line-height: 1.5; font-weight: 600; letter-spacing: .02em; }
-      .rw-binder-foot { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-top: auto; padding: 18px 4px 0; border-top: 1px solid rgba(155, 125, 100, .18); }
+      .rw-binder-bottom { display: flex; flex-direction: column; gap: 12px; margin-top: auto; padding-top: 16px; border-top: 1px solid rgba(155, 125, 100, .18); }
+      .rw-binder-foot { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 0 4px; }
+      .rw-star-invite { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; padding: 12px 10px 11px; border: 1px solid #E5CFB4; border-radius: 11px; background: #FFF9EE; color: #4A3B30; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .72); }
+      .rw-star-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1px solid #E9D2A6; border-radius: 8px; background: #FAEBCB; color: #A36A16; }
+      .rw-star-title { color: var(--rw-ink); font-family: var(--rw-serif); font-size: 15px; line-height: 1.5; font-weight: 600; letter-spacing: -.01em; }
+      .rw-star-text { margin: 0; color: #64574D; font-size: 11.8px; line-height: 1.75; }
+      .rw-star-link { display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 100%; min-height: 36px; padding: 7px 6px; border: 1px solid #D9B7A1; border-radius: 8px; background: var(--rw-sheet); color: var(--rw-accent); font-size: 12px; line-height: 1.45; font-weight: 600; text-align: center; text-decoration: none; transition: background .16s ease, border-color .16s ease, color .16s ease; }
+      .rw-star-link:hover { color: var(--rw-accent-hover); border-color: #CC9D83; background: #FBF0E8; }
+      .rw-star-arrow { flex: none; font-size: 12px; line-height: 1; }
+      .rw-star-dismiss { position: absolute; top: 3px; right: 3px; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #756557; font-family: var(--rw-sans); font-size: 21px; line-height: 1; cursor: pointer; opacity: .78; }
+      .rw-star-dismiss:hover { color: var(--rw-ink); background: rgba(155, 125, 100, .1); border-color: rgba(203, 174, 151, .45); opacity: 1; }
+      .rw-star-compact { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 4px; color: var(--rw-muted); }
+      .rw-star-compact-link { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; border-radius: 6px; color: #695747; font-size: 12px; line-height: 1.5; text-decoration: underline; text-decoration-color: #D5B39F; text-underline-offset: 3px; }
+      .rw-star-compact-link > svg { color: #A36A16; }
+      .rw-star-compact-link:hover { color: var(--rw-accent); text-decoration-color: currentColor; }
+      .rw-star-compact-close { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin-left: auto; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #756557; font-family: var(--rw-sans); font-size: 20px; line-height: 1; cursor: pointer; }
+      .rw-star-compact-close:hover { color: var(--rw-ink); background: rgba(155, 125, 100, .1); }
       .rw-local-badge { display: inline-flex; align-items: center; gap: 8px; padding: 0 7px; color: #62584E; font-size: 12px; line-height: 1.8; }
       .rw-pulse { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--rw-success); box-shadow: 0 0 0 3px rgba(63, 107, 92, .13); }
       .rw-icon-button { display: inline-flex; align-items: center; gap: 7px; align-self: flex-start; min-height: 34px; padding: 0 7px; border: 0; border-radius: 8px; background: transparent; color: var(--rw-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -1405,7 +1449,14 @@ window.__ModuleLoader__.load({
         .rw-tabs { flex-direction: row; flex-wrap: wrap; gap: 5px; margin: 0; }
         .rw-tab { width: auto; min-height: 38px; padding: 0 12px; }
         .rw-tab.is-active::before { display: none; }
-        .rw-binder-foot { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 13px; padding: 11px 0 0; }
+        .rw-binder-bottom { gap: 8px; margin-top: 13px; padding-top: 11px; }
+        .rw-binder-foot { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+        .rw-star-invite { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 12px; }
+        .rw-star-title { flex: none; font-size: 14px; white-space: nowrap; }
+        .rw-star-text { flex: 1 1 190px; min-width: 0; font-size: 12px; }
+        .rw-star-link { flex: none; width: auto; padding: 7px 11px; }
+        .rw-star-dismiss { position: static; flex: none; margin: 0; }
+        .rw-star-compact { padding: 0 2px; }
         .rw-local-badge { padding: 0 2px; }
         .rw-icon-button { align-self: auto; min-height: 30px; }
         .rw-workspace { padding-top: 0; }
@@ -1426,6 +1477,11 @@ window.__ModuleLoader__.load({
         .rw-tabs { flex-wrap: nowrap; margin: 0 -4px; padding: 0 4px 3px; overflow-x: auto; scrollbar-width: none; }
         .rw-tabs::-webkit-scrollbar { display: none; }
         .rw-tab { min-height: 38px; padding: 0 10px; font-size: 13.5px; }
+        .rw-star-invite { gap: 8px 10px; padding: 11px 10px 10px; }
+        .rw-star-title { flex: 1 1 auto; font-size: 14.5px; white-space: normal; }
+        .rw-star-dismiss { order: 2; }
+        .rw-star-text { order: 3; flex: 1 1 100%; }
+        .rw-star-link { order: 4; flex: 1 1 100%; width: 100%; }
         .rw-intro { flex-direction: column; gap: 13px; margin-bottom: 19px; }
         .rw-intro h2 { font-size: 29px; }
         .rw-intro p { font-size: 13.5px; }
@@ -1508,7 +1564,7 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'layout', 'remote', 'remote.commands', 'sessions', 'uiSession'],
-      __test: { createNoticeTimer, successNoticeMs, TOAST_SHORT_MS, TOAST_LONG_MS },
+      __test: { createNoticeTimer, successNoticeMs, TOAST_SHORT_MS, TOAST_LONG_MS, REPO_URL, STAR_INVITE_KEY, readStarInviteState, writeStarInviteState },
       apply(ctx) {
         ctx.effect(() => {
           const source = ctx.uiSession && ctx.uiSession.adapter && ctx.uiSession.adapter.current
