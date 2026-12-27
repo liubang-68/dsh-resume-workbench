@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useEffect, useCallback } = React
+    const { useState, useEffect } = React
     const PANEL_ID = 'resume-workbench'
     const STORE_KEY = 'rw.lastSessionId'
     let lastSessionId
@@ -61,6 +61,51 @@ window.__ModuleLoader__.load({
       const names = [...impact.skills, ...impact.abilities].slice(0, 5).map(item => item.name).join('、')
       return parts.join('，') + (names ? `（${names}${impact.skills.length + impact.abilities.length > 5 ? ' 等' : ''}）` : '')
     }
+    const TOAST_SHORT_MS = 4000
+    const TOAST_LONG_MS = 5000
+    const TOAST_LONG_CHARS = 60
+    function successNoticeMs(message) {
+      return Array.from(String(message || '')).length > TOAST_LONG_CHARS ? TOAST_LONG_MS : TOAST_SHORT_MS
+    }
+    function createNoticeTimer({ now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id), onExpire = () => {} } = {}) {
+      let pendingId = null
+      let handle = null
+      let remaining = 0
+      let startedAt = 0
+      const holds = new Set()
+      function stop() {
+        if (handle !== null) { cancel(handle); handle = null }
+      }
+      function start() {
+        if (pendingId === null || handle !== null || holds.size) return
+        const id = pendingId
+        startedAt = now()
+        handle = schedule(() => {
+          if (pendingId !== id) return
+          handle = null; pendingId = null; remaining = 0; holds.clear()
+          onExpire(id)
+        }, remaining)
+      }
+      function arm(id, duration) {
+        stop(); pendingId = id; remaining = Math.max(0, Number(duration) || 0); holds.clear()
+        start()
+      }
+      function pause(reason = 'manual') {
+        if (pendingId === null || holds.has(reason)) return
+        if (handle !== null) {
+          remaining = Math.max(0, remaining - Math.max(0, now() - startedAt))
+          stop()
+        }
+        holds.add(reason)
+      }
+      function resume(reason = 'manual') {
+        if (holds.delete(reason)) start()
+      }
+      function clear() {
+        stop(); pendingId = null; remaining = 0; holds.clear()
+      }
+      return { arm, pause, resume, clear, dispose: clear }
+    }
 
     function Toggle({ checked, onChange, label, disabled = false, ariaLabel = '' }) {
       return h('label', { className: 'rw-toggle' },
@@ -92,6 +137,14 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'rw-editor-actions' },
         h('button', { type: 'button', className: 'rw-secondary', onClick: onClose, disabled: busy }, '取消'),
         h('button', { type: 'button', className: 'rw-primary rw-editor-save', onClick: onSave, disabled: busy || disabled }, busy ? '正在保存…' : saveLabel))
+    }
+
+    function PageNotice({ tone = 'info', message, onClose }) {
+      const isError = tone === 'error'
+      return h('div', { className: `rw-alert rw-page-notice${isError ? ' is-error' : ''}` },
+        h(Icon, { name: isError ? 'warning' : 'book', size: 17 }),
+        h('div', { className: 'rw-page-notice-text', role: isError ? 'alert' : 'status', 'aria-live': isError ? 'assertive' : 'polite', 'aria-atomic': true }, message),
+        h('button', { type: 'button', className: 'rw-notice-close', onClick: onClose, 'aria-label': '关闭提示', title: '关闭提示' }, '×'))
     }
 
     function EvidencePicker({ material, selected, onChange, disabled = false }) {
@@ -256,7 +309,7 @@ window.__ModuleLoader__.load({
         const doneText = evidenceMissing
           ? `已保存自评。尚未关联能支撑“${level}”的事实，新简历只列技能名称，不会标注该等级。上一版已备份。`
           : `${item?.id ? '技能修改' : '新技能'}已保存，上一版已备份。`
-        try { await onSave('edit_material', { expectedRevision: material.revision ?? 0, op: 'save_entity', entity: 'skills', value: { ...(item?.id ? { id: item.id } : {}), name, category, level, aliases, evidenceIds } }, doneText) } catch { /* Host 错误显示在顶部 */ }
+        try { await onSave('edit_material', { expectedRevision: material.revision ?? 0, op: 'save_entity', entity: 'skills', value: { ...(item?.id ? { id: item.id } : {}), name, category, level, aliases, evidenceIds } }, doneText, { durable: evidenceMissing }) } catch { /* Host 错误显示在顶部 */ }
       }
       return h(React.Fragment, null,
         h('p', { className: 'rw-editor-lead' }, '只写你确实掌握的技能。按真实做到过的行为选择，拿不准就降一级或暂不评级；这里的等级是自评，不是系统认证。'),
@@ -336,7 +389,7 @@ window.__ModuleLoader__.load({
         const removedExisting = (item?.facts || []).some(fact => fact.status !== 'archived' && !fact.archivedAt && isManualFact(fact) && !facts.some(entry => entry.id === fact.id))
         const removedNote = removedExisting ? ' 被移除的事实已停用，可在该卡片下方的“已停用的事实”中恢复。' : ''
         const impactNote = forceFactArchive ? ' 相关技能或能力的证据关联已按确认同步调整；被停用的能力需重新关联证据后恢复。' : ''
-        try { await onSave('edit_material', { expectedRevision: material.revision ?? 0, op: 'save_entity', entity, value }, `${isExp ? '工作经历' : '项目'}已保存，上一版已备份。${removedNote}${impactNote}`) } catch { /* Host 错误显示在顶部 */ }
+        try { await onSave('edit_material', { expectedRevision: material.revision ?? 0, op: 'save_entity', entity, value }, `${isExp ? '工作经历' : '项目'}已保存，上一版已备份。${removedNote}${impactNote}`, { durable: Boolean(removedNote || impactNote) }) } catch { /* Host 错误显示在顶部 */ }
       }
       const stepLabels = ['基本信息', '事实清单', '角色视角']
       const stepBar = h('div', { className: 'rw-wizard-steps', role: 'group', 'aria-label': '编辑步骤' }, stepLabels.map((label, index) => h('button', { key: label, type: 'button', className: `rw-wizard-step${index === step ? ' is-active' : ''}${index < step ? ' is-done' : ''}`, disabled: busy, 'aria-current': index === step ? 'step' : undefined, onClick: () => setStep(index) }, h('span', null, index + 1), label)))
@@ -400,7 +453,9 @@ window.__ModuleLoader__.load({
       const [state, setState] = useState(null)
       const [loading, setLoading] = useState(true)
       const [loadError, setLoadError] = useState('')
-      const [notice, setNotice] = useState('')
+      const [toast, setToast] = useState(null)
+      const [guidance, setGuidance] = useState(null)
+      const [actionError, setActionError] = useState('')
       const [reload, setReload] = useState(0)
       const [perspective, setPerspective] = useState({})
         const [expandedFacts, setExpandedFacts] = useState({})
@@ -420,6 +475,41 @@ window.__ModuleLoader__.load({
       const editorPanelRef = React.useRef(null)
       const editorReturnFocusRef = React.useRef(null)
       const closeEditorRef = React.useRef(null)
+      const noticeSeqRef = React.useRef(0)
+      const toastTimerRef = React.useRef(null)
+      const toastRef = React.useRef(null)
+      const toastFocusOriginRef = React.useRef(null)
+      if (!toastTimerRef.current) toastTimerRef.current = createNoticeTimer({ onExpire: id => setToast(current => current && current.id === id ? null : current) })
+
+      function dismissToast() {
+        toastTimerRef.current.clear()
+        toastFocusOriginRef.current = null
+        setToast(null)
+      }
+      function showToast(message) {
+        const id = ++noticeSeqRef.current
+        toastFocusOriginRef.current = null
+        toastTimerRef.current.arm(id, successNoticeMs(message))
+        setToast({ id, message })
+      }
+      function showSuccess(message, options = {}) {
+        if (!message) return
+        if (options.durable) setGuidance({ id: ++noticeSeqRef.current, message })
+        else showToast(message)
+      }
+      function closeToast() {
+        const origin = toastFocusOriginRef.current
+        const hadFocus = Boolean(toastRef.current && document.activeElement && toastRef.current.contains(document.activeElement))
+        dismissToast()
+        if (hadFocus && origin && origin.isConnected && typeof origin.focus === 'function') { try { origin.focus({ preventScroll: true }) } catch { /* focus best effort */ } }
+      }
+      function trackToastPointer(event) {
+        if (!toast || !toastRef.current) return
+        const rect = toastRef.current.getBoundingClientRect()
+        const inside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom
+        if (inside) toastTimerRef.current.pause('hover')
+        else toastTimerRef.current.resume('hover')
+      }
 
       useEffect(() => {
         let cancelled = false
@@ -428,6 +518,7 @@ window.__ModuleLoader__.load({
         callHost(ctx, sid, 'state', {}).then(value => { if (!cancelled) setState(value) }).catch(error => { if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error)) }).finally(() => { if (!cancelled) setLoading(false) })
         return () => { cancelled = true }
       }, [sid, reload])
+      useEffect(() => () => { toastTimerRef.current.dispose() }, [])
       useEffect(() => {
         if (!editor) return undefined
         const panel = editorPanelRef.current
@@ -456,27 +547,27 @@ window.__ModuleLoader__.load({
       const workspaceOk = Boolean(state && sessionSummary && normalizePath(sessionSummary.cwd) === normalizePath(state.root))
       const sessionName = sessionSummary ? (sessionSummary.displayTitle || sessionSummary.title || '当前会话') : '未找到上次会话'
       const workspaceName = state && state.root ? state.root.split(/[\\/]/).filter(Boolean).pop() : '未读取'
-      const refresh = useCallback(() => { setNotice(''); setReload(n => n + 1) }, [])
+      function refresh() { dismissToast(); setActionError(''); setReload(n => n + 1) }
       const updateForm = (field, value) => setForm(prev => ({ ...prev, [field]: value }))
 
-      async function act(action, payload, okText) {
-        setBusy(true); setNotice(''); setLoadError('')
-        try { const result = await callHost(ctx, sid, action, payload); if (okText) setNotice(okText); setReload(n => n + 1); return result }
-        catch (error) { const message = error instanceof Error ? error.message : String(error); if (editor) setEditorError(message); else if (modal) setModalError(message); else setLoadError(message); throw error }
+      async function act(action, payload, okText, okOptions = {}) {
+        setBusy(true); dismissToast(); setActionError(''); setLoadError('')
+        try { const result = await callHost(ctx, sid, action, payload); showSuccess(okText, okOptions); setReload(n => n + 1); return result }
+        catch (error) { const message = error instanceof Error ? error.message : String(error); if (editor) setEditorError(message); else if (modal) setModalError(message); else setActionError(message); throw error }
         finally { setBusy(false) }
       }
-      function openEditor(kind, title, subtitle, extra = {}) { setEditor({ kind, title, subtitle: subtitle || '', ...extra, key: `${Date.now()}-${Math.random()}` }); setEditorError(''); setEditorDirty(false) }
+      function openEditor(kind, title, subtitle, extra = {}) { dismissToast(); setEditor({ kind, title, subtitle: subtitle || '', ...extra, key: `${Date.now()}-${Math.random()}` }); setEditorError(''); setEditorDirty(false) }
       function closeEditor() {
         if (busy) return
         if (editorDirty && !window.confirm('还有未保存的修改，确定放弃吗？')) return
         setEditor(null); setEditorError(''); setEditorDirty(false)
       }
       closeEditorRef.current = closeEditor
-      async function submitEditor(action, payload, okText) {
-        setBusy(true); setEditorError(''); setNotice(''); setLoadError('')
+      async function submitEditor(action, payload, okText, okOptions = {}) {
+        setBusy(true); setEditorError(''); dismissToast(); setActionError(''); setLoadError('')
         try {
           const result = await callHost(ctx, sid, action, payload)
-          if (okText) setNotice(okText)
+          showSuccess(okText, okOptions)
           setEditorDirty(false); setEditor(null); setReload(n => n + 1); return result
         } catch (error) { setEditorError(error instanceof Error ? error.message : String(error)); throw error }
         finally { setBusy(false) }
@@ -484,14 +575,14 @@ window.__ModuleLoader__.load({
       async function discardDraftAndReload() {
         if (busy) return
         if (!window.confirm('将放弃当前抽屉里尚未保存的修改，并载入磁盘上的最新资料。这个操作不能撤销，确定继续吗？')) return
-        setBusy(true)
+        setBusy(true); dismissToast(); setActionError('')
         try {
           const value = await callHost(ctx, sid, 'state', {})
-          setState(value); setEditor(null); setEditorError(''); setEditorDirty(false); setLoadError(''); setNotice('已载入最新资料，请重新打开刚才的条目再修改。')
+          setState(value); setEditor(null); setEditorError(''); setEditorDirty(false); setLoadError(''); setGuidance({ id: ++noticeSeqRef.current, message: '已载入最新资料，请重新打开刚才的条目再修改。' })
         } catch (error) { setEditorError(error instanceof Error ? error.message : String(error)) }
         finally { setBusy(false) }
       }
-      function openJson(title, object, action, entity) { setModal({ title, action, entity }); setModalText(JSON.stringify(object, null, 2)); setModalError('') }
+      function openJson(title, object, action, entity) { dismissToast(); setModal({ title, action, entity }); setModalText(JSON.stringify(object, null, 2)); setModalError('') }
       async function saveModal() {
         setModalError(''); let value
         try { value = JSON.parse(modalText) } catch (error) { setModalError(`JSON 格式有误：${error.message}`); return }
@@ -528,17 +619,17 @@ window.__ModuleLoader__.load({
         const note = entity === 'projects' || entity === 'experiences'
           ? `“${label}”本身已恢复，后续新简历可重新选用。停用时移除的证据关联不会自动回滚；请检查相关技能和能力，必要时重新关联证据并保存。`
           : entity === 'abilities' ? `“${label}”已恢复；如果仍显示“待核实”，请点“编辑”补充证据并保存。` : `“${label}”已恢复，后续新简历可重新选用。`
-        try { await act('edit_material', { expectedRevision: state.material.revision ?? 0, op: 'restore_entity', entity, id: item.id }, note) } catch { /* shown above */ }
+        try { await act('edit_material', { expectedRevision: state.material.revision ?? 0, op: 'restore_entity', entity, id: item.id }, note, { durable: entity !== 'skills' }) } catch { /* shown above */ }
       }
       async function archiveFact(owner, entity, fact) {
         const impact = evidenceImpactLocal(state.material, [fact.id])
         let extra = ''
         if (impact.skills.length || impact.abilities.length) extra = `\n\n注意：停用这条事实会${impactSentence(impact)}。被停用的能力需要重新关联证据后才能恢复使用。`
         if (!window.confirm(`确定停用这条事实吗？可在项目的“已停用事实”中恢复。${extra}`)) return
-        try { await act('edit_material', { expectedRevision: state.material.revision ?? 0, op: 'archive_fact', entityId: owner.id, entity, factId: fact.id, force: impact.skills.length + impact.abilities.length > 0 }, '事实已停用；如有引用，相关关联已按确认同步处理。') } catch { /* shown above */ }
+        try { await act('edit_material', { expectedRevision: state.material.revision ?? 0, op: 'archive_fact', entityId: owner.id, entity, factId: fact.id, force: impact.skills.length + impact.abilities.length > 0 }, '事实已停用；如有引用，相关关联已按确认同步处理。', { durable: true }) } catch { /* shown above */ }
       }
       async function restoreFact(owner, entity, fact) {
-        try { await act('edit_material', { expectedRevision: state.material.revision ?? 0, op: 'restore_fact', entityId: owner.id, entity, factId: fact.id }, '事实已恢复，后续新简历可以重新选用。停用时移除的证据关联不会自动恢复，请在相关技能或能力中重新关联并保存。') } catch { /* shown above */ }
+        try { await act('edit_material', { expectedRevision: state.material.revision ?? 0, op: 'restore_fact', entityId: owner.id, entity, factId: fact.id }, '事实已恢复，后续新简历可以重新选用。停用时移除的证据关联不会自动恢复，请在相关技能或能力中重新关联并保存。', { durable: true }) } catch { /* shown above */ }
       }
       function openCorrection(owner, entity, fact) { openEditor('correction', '添加更正事实', `原事实属于“${owner.title}”。原始内容保留，只新增一条本人更正的表述。`, { fact: { text: fact.text, factId: fact.id, entityId: owner.id, entity, materialRevision: state.material.revision ?? 0 } }) }
       async function submitGenerate() {
@@ -549,7 +640,7 @@ window.__ModuleLoader__.load({
       }
       async function openOutput(job) { setSubmitError(''); setOpening(job.id); try { await callHost(ctx, sid, 'open', { id: job.id }) } catch (error) { setSubmitError(error instanceof Error ? error.message : String(error)) } finally { setOpening('') } }
       async function reRegisterWorkspace() { try { await act('ensure_workspace', {}, '已重新添加到 DSH 工作区。') } catch { /* shown above */ } }
-      async function migrateLegacy() { if (!window.confirm('将把事实库、照片和投递记录迁移到桌面的“我的简历工作台”。会先在新区完整备份旧资料，旧目录不会改动；完成后请在新工作区打开一个会话。确定迁移吗？')) return; try { await act('migrate_v2', {}, '已迁移到“我的简历工作台”。旧资料已备份保留，请从左侧打开新工作区中的一个会话。') } catch { /* shown above */ } }
+      async function migrateLegacy() { if (!window.confirm('将把事实库、照片和投递记录迁移到桌面的“我的简历工作台”。会先在新区完整备份旧资料，旧目录不会改动；完成后请在新工作区打开一个会话。确定迁移吗？')) return; try { await act('migrate_v2', {}, '已迁移到“我的简历工作台”。旧资料已备份保留，请从左侧打开新工作区中的一个会话。', { durable: true }) } catch { /* shown above */ } }
 
       const header = h('header', { className: 'rw-brand' },
         h('span', { className: 'rw-brand-mark', 'aria-hidden': true }, h(Icon, { name: 'book', size: 18 })),
@@ -729,9 +820,16 @@ window.__ModuleLoader__.load({
           h('p', null, ws.error || '资料仍然安全保存在本地；可以重新尝试登记。'),
           h('div', { className: 'rw-submit-row' }, h('button', { type: 'button', className: 'rw-secondary', onClick: reRegisterWorkspace, disabled: busy }, '重新添加到工作区'))))
       }
-      return h('div', { className: 'rw-root' }, h('style', null, CSS), h('div', { className: 'rw-stage' }, h('div', { className: 'rw-shell' }, h('aside', { className: 'rw-binder' }, header, tabs, binderFoot), h('main', { className: 'rw-workspace' }, statusBanner, body))), modalNode, editorNode,
-        notice ? h('div', { className: 'rw-alert rw-alert-ok rw-toast', role: 'status', 'aria-live': 'polite', 'aria-atomic': true }, h(Icon, { name: 'check', size: 17 }), h('div', null, notice)) : null,
-        loadError && state ? h('div', { className: 'rw-alert is-error rw-toast', role: 'alert', 'aria-live': 'assertive', 'aria-atomic': true }, h(Icon, { name: 'warning', size: 17 }), h('div', null, loadError)) : null)
+      const pageNotices = h(React.Fragment, null,
+        guidance ? h(PageNotice, { key: `guidance-${guidance.id}`, message: guidance.message, onClose: () => setGuidance(null) }) : null,
+        actionError ? h(PageNotice, { key: 'action-error', tone: 'error', message: actionError, onClose: () => setActionError('') }) : null,
+        loadError && state ? h(PageNotice, { key: 'refresh-error', tone: 'error', message: loadError, onClose: () => setLoadError('') }) : null)
+      return h('div', { className: 'rw-root', onMouseMove: trackToastPointer, onMouseLeave: () => toastTimerRef.current.resume('hover') }, h('style', null, CSS), h('div', { className: 'rw-stage' }, h('div', { className: 'rw-shell' }, h('aside', { className: 'rw-binder' }, header, tabs, binderFoot), h('main', { className: 'rw-workspace' }, statusBanner, pageNotices, body))), modalNode, editorNode,
+        toast && !editor && !modal ? h('div', {
+          key: toast.id, ref: toastRef, className: 'rw-alert rw-alert-ok rw-toast',
+          onFocus: e => { toastFocusOriginRef.current = e.relatedTarget; toastTimerRef.current.pause('focus') },
+          onBlur: e => { if (!e.currentTarget.contains(e.relatedTarget)) toastTimerRef.current.resume('focus') },
+        }, h(Icon, { name: 'check', size: 17 }), h('div', { className: 'rw-toast-text', role: 'status', 'aria-live': 'polite', 'aria-atomic': true }, toast.message), h('button', { type: 'button', className: 'rw-notice-close rw-toast-close', onClick: closeToast, 'aria-label': '关闭提示', title: '关闭提示' }, '×')) : null)
     }
 
     const CSS = `
@@ -1283,9 +1381,14 @@ window.__ModuleLoader__.load({
       .rw-modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
       .rw-modal .rw-button { height: 40px; padding: 0 16px; }
       .rw-modal .rw-primary { min-height: 40px; }
-      .rw-toast { position: fixed; right: 28px; bottom: 24px; z-index: 10020; max-width: min(470px, calc(100vw - 36px)); margin: 0; padding: 14px 17px; border: 1px solid #C8D8CF; border-left: 3px solid var(--rw-success); border-radius: 10px; background: #FFFCF7; color: #2C5145; box-shadow: 0 16px 42px rgba(58, 39, 23, .18); animation: rw-note-in .2s ease both; }
+      .rw-page-notice { align-items: flex-start; }
+      .rw-page-notice:not(.is-error) > svg { color: var(--rw-accent); }
+      .rw-page-notice-text, .rw-toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .rw-notice-close { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; margin: -3px -5px -3px 0; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: inherit; font-family: var(--rw-sans); font-size: 21px; line-height: 1; cursor: pointer; opacity: .72; }
+      .rw-notice-close:hover { opacity: 1; background: rgba(108, 106, 100, .1); }
+      .rw-toast { position: fixed; right: 28px; bottom: max(24px, env(safe-area-inset-bottom)); z-index: 9000; max-width: min(470px, calc(100vw - 36px)); margin: 0; padding: 14px 12px 14px 17px; border: 1px solid #C8D8CF; border-left: 3px solid var(--rw-success); border-radius: 10px; background: #FFFCF7; color: #2C5145; box-shadow: 0 16px 42px rgba(58, 39, 23, .18); animation: rw-note-in .2s ease both; pointer-events: none; }
       .rw-toast.rw-alert-ok { background: #FFFCF7; color: #2C5145; border-color: #C8D8CF; border-left-color: var(--rw-success); }
-      .rw-toast.is-error { background: #FFFCF7; color: #803125; border-color: #E7C0B5; border-left: 3px solid var(--rw-error); }
+      .rw-toast-close { pointer-events: auto; }
       @keyframes rw-veil-in { from { opacity: 0; } to { opacity: 1; } }
       @keyframes rw-drawer-in { from { opacity: .7; transform: translateX(26px); } to { opacity: 1; transform: translateX(0); } }
       @keyframes rw-note-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
@@ -1396,7 +1499,7 @@ window.__ModuleLoader__.load({
         .rw-modal { width: 100%; max-height: 94vh; padding: 19px 17px; gap: 12px; border-radius: 13px; }
         .rw-modal-head h3 { font-size: 22px; }
         .rw-modal-actions { flex-wrap: wrap; }
-        .rw-toast { right: 16px; bottom: 16px; max-width: calc(100vw - 32px); }
+        .rw-toast { right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: calc(100vw - 32px); }
       }
       @media (prefers-reduced-motion: reduce) {
         .rw-root *, .rw-root *::before, .rw-root *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
@@ -1405,6 +1508,7 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'layout', 'remote', 'remote.commands', 'sessions', 'uiSession'],
+      __test: { createNoticeTimer, successNoticeMs, TOAST_SHORT_MS, TOAST_LONG_MS },
       apply(ctx) {
         ctx.effect(() => {
           const source = ctx.uiSession && ctx.uiSession.adapter && ctx.uiSession.adapter.current

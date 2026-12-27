@@ -81,3 +81,32 @@ test('熟练度编辑器用四阶加未评级，说明随选择展开，证据�
   assert.match(css, /\.rw-level-check\.is-warn\s*\{[^}]*var\(--rw-warning-soft\)/)
   assert.match(css, /\.rw-level-guide summary\s*\{[^}]*cursor:\s*pointer/)
 })
+
+test('保存回执是短时可关闭的提示，且层级低于编辑抽屉和高级 JSON 弹窗', () => {
+  const zIndex = selector => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const match = css.match(new RegExp(`${escaped}\\s*\\{[^}]*z-index:\\s*(\\d+)`))
+    assert.ok(match, `应找得到 ${selector} 的 z-index`)
+    return Number(match[1])
+  }
+  assert.ok(zIndex('.rw-toast') < zIndex('.rw-modal-mask'))
+  assert.ok(zIndex('.rw-toast') < zIndex('.rw-editor-mask'))
+  assert.match(css, /\.rw-toast\s*\{[^}]*pointer-events:\s*none/)
+  assert.match(css, /\.rw-toast-close\s*\{[^}]*pointer-events:\s*auto/)
+  assert.match(css, /\.rw-page-notice\s*\{/)
+  assert.match(css, /\.rw-notice-close\s*\{/)
+  assert.equal(css.includes('.rw-toast.is-error'), false, '页面级错误改用正文提示，不再做成悬浮 toast')
+
+  for (const marker of [
+    'const TOAST_SHORT_MS = 4000', 'const TOAST_LONG_MS = 5000', 'function createNoticeTimer(',
+    'toastTimerRef.current.arm(id, successNoticeMs(message))', 'toastTimerRef.current.dispose()',
+    'toast && !editor && !modal', 'onClick: closeToast', "'aria-label': '关闭提示'",
+    "toastTimerRef.current.pause('focus')", "toastTimerRef.current.resume('focus')",
+    "toastTimerRef.current.pause('hover')", "toastTimerRef.current.resume('hover')",
+    'dismissToast(); setEditor(', 'function openJson(title, object, action, entity) { dismissToast();',
+    'if (options.durable) setGuidance(', 'h(PageNotice,', 'loadError && state ? h(PageNotice,',
+    '{ durable: evidenceMissing }', "{ durable: entity !== 'skills' }", "{ durable: true }",
+  ]) assert.ok(source.includes(marker), `缺少通知生命周期或遮挡保护：${marker}`)
+  assert.doesNotMatch(source, /setNotice\(/)
+  assert.doesNotMatch(source, /const refresh = useCallback/)
+})
