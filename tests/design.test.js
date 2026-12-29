@@ -148,3 +148,31 @@ test('同名目录冲突使用独立只读面板，必须由用户点击才另�
   assert.ok(source.includes("mode: 'custom'"))
   assert.doesNotMatch(source, /setRootPathDraft\([^\n]*conflict\.candidate/, '不得预填写或触碰原目录')
 })
+
+test('生成条件用暖纸常驻面板说明能力边界，缺工具仍可维护和重试导出', () => {
+  for (const marker of [
+    "'aria-label': '生成条件与本机工具检测'", '生成条件 · 本机自动检测', '当前只能维护资料',
+    '可以先生成内容，暂不能交付 PDF', '可以生成完整简历', 'PDF 导出 · Microsoft Edge',
+    'PDF 校验 · Python / PyMuPDF', '对话模型', '未配置', '无法判断', '已找到', '可用',
+    '生成简历草稿（暂不能导出 PDF）', '重试导出 PDF', '取消等待中的任务',
+    '草稿待导出', '需调整内容', '已核验交付 PDF', '已取消',
+    '高级：自定义 Edge 或 Python 路径（通常不需要）', '恢复自动检测', '复制命令',
+    '不会自动下载、安装或改动系统设置', '插件不读取或保存密钥', '不会替你做收费测试',
+  ]) assert.ok(source.includes(marker), `缺少兼容性引导界面标记：${marker}`)
+  assert.match(source, /callHost\(ctx, sid, 'refresh_capabilities', \{\}\)/)
+  assert.match(source, /callHost\(ctx, sid, 'set_capability_path', \{ tool, path \}\)/)
+  assert.match(source, /callHost\(ctx, sid, action, \{ id: job\.id \}\)/)
+  assert.match(source, /if \(action === 'retry_export'\)/)
+  assert.match(source, /if \(action === 'cancel_job'/)
+  assert.equal(source.includes("type: 'password'"), false, '插件不应索要或收集模型密钥')
+  assert.match(css, /\.rw-compat\s*\{/)
+  assert.match(css, /\.rw-compat-ready\s*\{/)
+  assert.match(css, /\.rw-compat-rows\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/)
+  assert.match(css, /\.rw-job-note\.is-draft\s*\{[^}]*var\(--rw-warning-soft\)/)
+  assert.match(css, /\.rw-job-actions\s*\{/)
+  const narrowStart = css.indexOf('@container rw-stage (max-width: 720px)')
+  const smallStart = css.indexOf('@container rw-stage (max-width: 420px)')
+  const narrow = css.slice(narrowStart, smallStart)
+  assert.match(narrow, /\.rw-compat-rows\s*\{[^}]*grid-template-columns:\s*1fr/)
+  assert.match(narrow, /\.rw-compat-input-row\s*\{[^}]*flex-direction:\s*column/)
+})

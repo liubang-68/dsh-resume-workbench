@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Resume workbench",
-      "description": "Keep one confirmed fact library from DSH's left sidebar. Projects keep one canonical set of facts with reusable role perspectives. First use creates your own resume workspace on the Desktop and registers it in DSH. Paste a job description and the current session selects evidence, writes the resume, and stores a one-page PDF in its own application record.",
+    "description": "Maintain a traceable career fact library in DSH and generate job-specific one-page resumes. Editing works without extra software. Generation checks the configured model, Microsoft Edge, and Python/PyMuPDF separately: without PDF tools the checked draft is preserved and can be exported later without regenerating. Existing desktop folders are never adopted without a verified workbench marker.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -59,6 +59,13 @@ window.__ModuleLoader__.load({
     }
     function SidebarIcon() { return h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('rect', { x: 4, y: 4, width: 16, height: 17, rx: 3 }), h('path', { d: 'M8 9h8M8 13h5M8 17h3' }), h('path', { d: 'm17.5 2 .7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7Z' })) }
     function sourceText(ids, sources) { return (ids || []).map(id => (sources || {})[id]?.label || id).join('、') }
+    function capabilitySummary(caps) {
+      if (!caps) return '暂时没有读取到生成条件，请稍后重新检测。'
+      if (caps.mode === 'edit-only') return '当前只能维护资料：尚未检测到 DSH 可用模型。配置模型并重新检测后即可生成。'
+      if (caps.mode === 'draft') return '当前可以生成简历草稿，但还不能自动交付 PDF。补齐本机工具后无需重新生成即可重试导出。'
+      if (caps.model && caps.model.status === 'unknown') return 'PDF 工具已就绪，但模型状态暂时无法判断。可以尝试生成，若失败请检查 DSH 设置或会话错误。'
+      return '模型、Edge 与 PDF 校验条件均已就绪，可以生成并交付经过核验的单页 PDF。'
+    }
     function isManualFact(fact) { const list = Array.isArray(fact?.sources) ? fact.sources : []; return list.length > 0 && list.every(source => source === 'manual') }
     function evidenceImpactLocal(material, factIds) {
       const removed = new Set(factIds || [])
@@ -499,6 +506,11 @@ window.__ModuleLoader__.load({
       const [starInviteState, setStarInviteState] = useState(readStarInviteState)
       const [rootPathDraft, setRootPathDraft] = useState('')
       const [rootAction, setRootAction] = useState('')
+      const [compatBusy, setCompatBusy] = useState('')
+      const [compatAdvanced, setCompatAdvanced] = useState(false)
+      const [edgePathDraft, setEdgePathDraft] = useState('')
+      const [pythonPathDraft, setPythonPathDraft] = useState('')
+      const [jobActionBusy, setJobActionBusy] = useState('')
       const sid = lastSessionId
       const editorPanelRef = React.useRef(null)
       const editorReturnFocusRef = React.useRef(null)
@@ -547,6 +559,12 @@ window.__ModuleLoader__.load({
         return () => { cancelled = true }
       }, [sid, reload])
       useEffect(() => () => { toastTimerRef.current.dispose() }, [])
+      useEffect(() => {
+        const settings = state && state.capabilities && state.capabilities.settings
+        if (!settings) return
+        setEdgePathDraft(settings.edgePath || '')
+        setPythonPathDraft(settings.pythonPath || '')
+      }, [state && state.capabilities && state.capabilities.settings && state.capabilities.settings.edgePath, state && state.capabilities && state.capabilities.settings && state.capabilities.settings.pythonPath])
       useEffect(() => {
         if (!editor) return undefined
         const panel = editorPanelRef.current
@@ -663,11 +681,55 @@ window.__ModuleLoader__.load({
       function openCorrection(owner, entity, fact) { openEditor('correction', '添加更正事实', `原事实属于“${owner.title}”。原始内容保留，只新增一条本人更正的表述。`, { fact: { text: fact.text, factId: fact.id, entityId: owner.id, entity, materialRevision: state.material.revision ?? 0 } }) }
       async function submitGenerate() {
         setSubmitError(''); if (!form.role.trim() || !form.company.trim()) return setSubmitError('请填写目标岗位和公司名。'); if (form.jd.trim().length < 20) return setSubmitError('请粘贴完整的 JD（至少 20 个字符）。'); if (!sid || !sessionSummary) return setSubmitError('没有可用的 DSH 会话，请先回对话页。'); if (!workspaceOk) return setSubmitError(`当前会话没有绑定到“${state?.workspace?.title || state?.title || '我的简历工作台'}”工作区，请先打开该工作区里的一个会话。`)
+        if (state && state.capabilities && state.capabilities.model && state.capabilities.model.status === 'missing') return setSubmitError('当前 DSH 还没有已配置的模型。请先在 DSH 模型设置中配置，再回到这里点击“重新检测”。你的资料和表单内容都还在。')
         setBusy(true)
         try { const result = await callHost(ctx, sid, 'generate', form); setState(prev => prev ? { ...prev, jobs: [result.job, ...(prev.jobs || []).filter(j => j.id !== result.job.id)] } : prev); setForm(prev => ({ ...prev, jd: '' })); ctx.layout.selectPanel('conversation') }
         catch (error) { setSubmitError(error instanceof Error ? error.message : String(error)) } finally { setBusy(false) }
       }
       async function openOutput(job) { setSubmitError(''); setOpening(job.id); try { await callHost(ctx, sid, 'open', { id: job.id }) } catch (error) { setSubmitError(error instanceof Error ? error.message : String(error)) } finally { setOpening('') } }
+      async function refreshCapabilities() {
+        if (busy || compatBusy) return
+        setCompatBusy('refresh'); setActionError(''); dismissToast()
+        try {
+          const result = await callHost(ctx, sid, 'refresh_capabilities', {})
+          setState(prev => prev ? { ...prev, capabilities: result.capabilities } : prev)
+          setGuidance({ id: ++noticeSeqRef.current, message: capabilitySummary(result.capabilities) })
+        } catch (error) { setActionError(error instanceof Error ? error.message : String(error)) }
+        finally { setCompatBusy('') }
+      }
+      async function saveCapabilityPath(tool) {
+        if (busy || compatBusy) return
+        const path = tool === 'edge' ? edgePathDraft.trim() : pythonPathDraft.trim()
+        setCompatBusy(tool); setActionError(''); dismissToast()
+        try {
+          const result = await callHost(ctx, sid, 'set_capability_path', { tool, path })
+          setState(prev => prev ? { ...prev, capabilities: result.capabilities } : prev)
+          setGuidance({ id: ++noticeSeqRef.current, message: `${path ? '自定义路径已保存。' : '已清除自定义路径，恢复自动检测。'}${capabilitySummary(result.capabilities)}` })
+        } catch (error) { setActionError(error instanceof Error ? error.message : String(error)) }
+        finally { setCompatBusy('') }
+      }
+      async function copyFixCommand(text) {
+        try {
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('当前界面不提供剪贴板写入')
+          await navigator.clipboard.writeText(text)
+          showSuccess('命令已复制，请在终端中自行运行；插件不会替你执行安装。')
+        } catch { setActionError('没有复制成功。请手动选中命令文本复制，并确认终端使用的是同一套 Python。') }
+      }
+      async function handleJobAction(action, job) {
+        if (busy || compatBusy || jobActionBusy) return
+        if (action === 'cancel_job' && !window.confirm('取消这份等待中的任务吗？插件会拒绝它之后提交的生成或交付更新；如果 DSH 正在回复，请另外停止该会话。已生成的文件不会被删除。')) return
+        setJobActionBusy(`${action}:${job.id}`); setActionError(''); dismissToast()
+        try {
+          const result = await callHost(ctx, sid, action, { id: job.id })
+          setState(prev => prev ? { ...prev, jobs: (prev.jobs || []).map(item => item.id === result.job.id ? result.job : item), ...(result.capabilities ? { capabilities: result.capabilities } : {}) } : prev)
+          if (action === 'retry_export') {
+            if (result.exported) showSuccess('PDF 已重新导出并通过单页与文字核验，可以打开成品了。', { durable: true })
+            else setGuidance({ id: ++noticeSeqRef.current, message: result.job.note || '仍未满足导出条件，请查看生成条件并补齐环境。' })
+          } else showSuccess('任务已取消；插件不会再接受这份任务的后续更新。已保存的文件不会被删除。')
+          setReload(n => n + 1)
+        } catch (error) { setActionError(error instanceof Error ? error.message : String(error)); setReload(n => n + 1) }
+        finally { setJobActionBusy('') }
+      }
       async function reRegisterWorkspace() { try { await act('ensure_workspace', {}, '已重新添加到 DSH 工作区。') } catch { /* shown above */ } }
       async function chooseRoot(payload, actionKey) {
         if (busy) return
@@ -849,12 +911,58 @@ window.__ModuleLoader__.load({
         }
         body = h('div', { className: 'rw-panel' }, intro, conflictBlock, toolbar, content)
       } else if (state && tab === 'generate') {
-        const canSubmit = !busy && Boolean(sid) && workspaceOk, jobs = state.jobs || []
-        const statusMap = { queued: { label: '已排入 DSH', tint: 'blue' }, running: { label: 'DSH 正在处理', tint: 'amber' }, done: { label: '已产出 PDF', tint: 'green' }, failed: { label: '需要处理', tint: 'red' } }
+        const caps = state.capabilities || null, mode = caps ? caps.mode : 'unknown', jobs = state.jobs || []
+        const canSubmit = !busy && Boolean(sid) && workspaceOk && (!caps || caps.canGenerateContent !== false)
+        const statusMap = { queued: { label: '已排入 DSH', tint: 'blue' }, running: { label: 'DSH 正在处理', tint: 'amber' }, draft_ready: { label: '草稿待导出', tint: 'amber' }, needs_revision: { label: '需调整内容', tint: 'red' }, done: { label: '已核验交付 PDF', tint: 'green' }, failed: { label: '需要处理', tint: 'red' }, cancelled: { label: '已取消', tint: 'amber' } }
         const sessionCard = h('section', { className: `rw-side-card rw-session${workspaceOk ? ' is-ok' : ' is-warn'}` }, h('div', { className: 'rw-card-kicker' }, '接手本次任务的 DSH 会话'), h('div', { className: 'rw-session-title' }, h('span', { className: 'rw-pulse' }), sessionName), h('div', { className: 'rw-session-path' }, workspaceOk ? `工作区：${workspaceName}` : sessionSummary ? `当前绑定：${sessionSummary.cwd || '未知工作区'}` : '没有可用的会话'), h('p', { className: 'rw-session-help' }, workspaceOk ? '点击生成后任务会进入这个会话并切回对话。DSH 会先读个人信息与职业素材，做匹配后再写简历。' : `请先在左侧打开“${state?.workspace?.title || state?.title || '我的简历工作台'}”工作区中的一个会话，再从这里生成。`))
         const flowCard = h('section', { className: 'rw-side-card' }, h('div', { className: 'rw-card-kicker' }, '直接基于事实库生成'), h('ol', { className: 'rw-steps' }, h('li', null, h('b', null, '不再选择原始简历'), ' 你只提供 JD 与目标岗位。'), h('li', null, h('b', null, '匹配已确认素材'), ' DSH 为每项要求选事实与角色视角，缺证据只记缺口。'), h('li', null, h('b', null, '按需组装成单页'), ' 可取舍内容，但不能新增、升级或改写事实。')))
-        const jobList = h('section', { className: 'rw-side-card rw-jobs' }, h('div', { className: 'rw-jobs-head' }, h('div', { className: 'rw-card-kicker' }, '最近投递'), h('button', { type: 'button', className: 'rw-text-button', onClick: refresh, disabled: loading }, '刷新状态')), jobs.length ? jobs.map(job => { const st = statusMap[job.status] || { label: job.status, tint: 'amber' }; return h('div', { key: job.id, className: 'rw-job' }, h('div', { className: 'rw-job-top' }, h('span', { className: `rw-status rw-status-${st.tint}` }, h('span', { className: 'rw-status-dot' }), st.label), h('span', { className: 'rw-job-time' }, shortTime(job.createdAt))), h('div', { className: 'rw-job-title' }, `${job.role} · ${job.company}`), h('div', { className: 'rw-job-meta' }, job.legacy ? '旧版任务 · 按原始简历基线' : job.migratedFrom ? '旧版迁移 · 从个人资料库提取' : '从个人资料库提取'), job.status === 'done' ? h('div', { className: 'rw-job-result' }, h('code', { title: job.outputPath }, job.outputName), h('button', { type: 'button', className: 'rw-text-button', onClick: () => openOutput(job), disabled: opening === job.id }, h(Icon, { name: 'folder', size: 14 }), opening === job.id ? '打开中…' : '打开所在文件夹')) : null, job.note && job.status !== 'done' ? h('div', { className: `rw-job-note${job.status === 'failed' ? ' is-error' : ''}` }, job.note) : null, job.status === 'done' && job.validation ? h('div', { className: 'rw-job-ok' }, h(Icon, { name: 'check', size: 13 }), `已核对：${job.validation.pages} 页 · ${job.validation.chars} 个文字`) : job.status === 'running' ? h('div', { className: 'rw-progress' }, h('span', null)) : null, job.selection && job.selection.projects && job.selection.projects.length ? h('div', { className: 'rw-selected-line' }, `本次选材：${job.selection.projects.map(x => x.id).join('、')}`) : null) }) : h('div', { className: 'rw-no-jobs' }, '还没有生成任务。把你的目标岗位和 JD 交给 DSH 吧。'))
-        body = h('div', { className: 'rw-panel rw-generate' }, h('div', { className: 'rw-generate-grid' }, h('section', { className: 'rw-form-card' }, h('div', { className: 'rw-form-head' }, h('div', null, h('h2', null, '把这份 JD 交给 DSH'), h('p', null, '不再选择旧简历。DSH 直接在你的个人信息与职业素材中找证据，组装最相关的一版。')), h('span', { className: 'rw-form-badge' }, h(Icon, { name: 'arrow', size: 15 }), '事实库 v2')), h('div', { className: 'rw-form-row' }, h('label', { className: 'rw-field' }, h('span', { className: 'rw-label' }, '目标岗位'), h('input', { type: 'text', value: form.role, onChange: e => updateForm('role', e.target.value), placeholder: '如：软件研发工程师', maxLength: 80, disabled: busy })), h('label', { className: 'rw-field' }, h('span', { className: 'rw-label' }, '公司名'), h('input', { type: 'text', value: form.company, onChange: e => updateForm('company', e.target.value), placeholder: '如：某科技有限公司', maxLength: 80, disabled: busy }))), h('label', { className: 'rw-field' }, h('span', { className: 'rw-label' }, '岗位描述（JD）', h('span', { className: 'rw-label-hint' }, `${form.jd.length} 字`)), h('textarea', { value: form.jd, onChange: e => updateForm('jd', e.target.value), rows: 13, placeholder: '把招聘页面上的岗位职责、任职要求粘贴到这里…\n\nDSH 会先拆解要求，再从职业素材库中选择已确认的事实与角色视角。', maxLength: 30000, disabled: busy })), h('div', { className: 'rw-field-help' }, '目标城市从本次 JD 获取，不再沿用某份旧简历的意向城市。资料库中未确认的冲突不会进入成品。'), submitError ? h('div', { className: 'rw-alert is-error rw-form-alert' }, h(Icon, { name: 'warning', size: 17 }), h('div', null, submitError)) : null, h('div', { className: 'rw-submit-row' }, h('div', { className: 'rw-submit-note' }, workspaceOk ? h(React.Fragment, null, h(Icon, { name: 'check', size: 15 }), '收件会话已就绪') : h(React.Fragment, null, h(Icon, { name: 'warning', size: 15 }), '先切到简历工作区的会话')), h('button', { type: 'button', className: 'rw-primary', onClick: submitGenerate, disabled: !canSubmit }, busy ? h('span', { className: 'rw-spinner is-light' }) : h(Icon, { name: 'spark', size: 17 }), busy ? '正在交给 DSH…' : '交给 DSH 生成', !busy ? h(Icon, { name: 'arrow', size: 17 }) : null))), h('aside', { className: 'rw-side' }, sessionCard, flowCard, jobList)), h('p', { className: 'rw-footnote' }, 'v2：每次生成都从事实库重新选材。结果可只保留与 JD 相关的经历；未确认冲突、手工新增的未验证内容不会被自动当成事实。旧任务保留为历史。'))
+        const compatRow = (key, name, label, tone, detail) => h('div', { key, className: `rw-compat-row is-${tone}` },
+          h('div', { className: 'rw-compat-row-head' }, h('span', { className: 'rw-compat-name' }, name), h('span', { className: `rw-compat-state is-${tone}` }, h('span', { className: 'rw-status-dot' }), label)),
+          detail ? h('p', { className: 'rw-compat-detail' }, detail) : null)
+        const modelTone = !caps ? 'unknown' : caps.model.status === 'configured' ? 'ok' : caps.model.status === 'missing' ? 'bad' : 'unknown'
+        const modelLabel = !caps ? '检测中' : caps.model.status === 'configured' ? '已配置' : caps.model.status === 'missing' ? '未配置' : '无法判断'
+        const edgeTone = caps && caps.edge.status === 'ready' ? 'ok' : 'bad'
+        const validatorTone = caps && caps.validator.status === 'ready' ? 'ok' : 'bad'
+        const compatTitle = !caps ? '正在检测生成条件' : mode === 'edit-only' ? '当前只能维护资料' : mode === 'draft' ? '可以先生成内容，暂不能交付 PDF' : caps.model.status === 'unknown' ? 'PDF 条件已就绪，模型状态无法判断' : '可以生成完整简历'
+        const fixHint = caps && caps.validator.installHint
+        const compatCard = h('section', { className: `rw-compat rw-compat-${mode}`, 'aria-label': '生成条件与本机工具检测' },
+          h('div', { className: 'rw-compat-head' },
+            h('div', { className: 'rw-compat-copy' }, h('div', { className: 'rw-card-kicker' }, '生成条件 · 本机自动检测'), h('h3', null, compatTitle), h('p', null, capabilitySummary(caps))),
+            h('button', { type: 'button', className: 'rw-secondary rw-compat-refresh', onClick: refreshCapabilities, disabled: Boolean(busy || compatBusy) }, h(Icon, { name: 'refresh', size: 15 }), compatBusy === 'refresh' ? '正在检测…' : '重新检测')),
+          !caps ? null : h(React.Fragment, null,
+            h('div', { className: 'rw-compat-rows' },
+              compatRow('model', '对话模型', modelLabel, modelTone, caps.model.detail),
+              compatRow('edge', 'PDF 导出 · Microsoft Edge', caps.edge.status === 'ready' ? '已找到' : caps.edge.runtimeFailure ? '启动失败' : '未找到', edgeTone, caps.edge.status === 'ready' ? `${caps.edge.label || 'Microsoft Edge'}。导出时才会实际启动；若失败会保留草稿并说明原因。` : caps.edge.detail),
+              compatRow('validator', 'PDF 校验 · Python / PyMuPDF', caps.validator.status === 'ready' ? '可用' : caps.validator.runtimeFailure ? '校验失败' : '不可用', validatorTone, caps.validator.status === 'ready' ? `${caps.validator.label || 'Python'} · Python ${caps.validator.pythonVersion || '未知版本'} · PyMuPDF ${caps.validator.pymupdfVersion || '未知版本'}。用于核对页数和可提取文字。` : caps.validator.detail)),
+            caps.model.status === 'missing' ? h('div', { className: 'rw-compat-help' }, h('strong', null, '怎么补齐模型'), h('p', null, '打开 DSH 的模型设置，配置可用的提供方与模型；插件不读取或保存密钥，也不会替你做收费测试。配置后回到这里点击“重新检测”。资料编辑与保存始终不受影响。')) : null,
+            caps.model.status === 'unknown' ? h('div', { className: 'rw-compat-help is-neutral' }, h('strong', null, '模型状态暂时无法判断'), h('p', null, '可以尝试生成；如果会话报模型、余额或网络错误，请按 DSH 的提示处理。等待中的任务可以在这里取消，不会删除已保存资料。')) : null,
+            caps.edge.status !== 'ready' ? h('div', { className: 'rw-compat-help' }, h('strong', null, '怎么补齐 Edge'), h('p', null, caps.edge.runtimeFailure ? '上次找到的 Edge 没有成功导出或启动。请确认它能正常打开，或修复后重新检测；也可以点击“重试导出”再次尝试，已有草稿不会丢。' : '安装或修复 Microsoft Edge。若 Edge 安装在非标准位置，可在下方高级设置中指定 msedge.exe。插件不会自动下载、安装或改动系统设置。')) : null,
+            caps.validator.status !== 'ready' ? h('div', { className: 'rw-compat-help' }, h('strong', null, '怎么补齐 PDF 校验'), h('p', null, fixHint ? '这个 Python 可以使用，但还没有安装 PyMuPDF。请在终端自行运行下面的命令；如果 DSH 没有读取到它，可在高级设置中指定 python.exe 的绝对路径。' : caps.validator.reason === 'python-not-found' || caps.validator.reason === 'custom-python-missing' ? '安装 Python 3（建议使用官方安装包并勾选 py launcher），完成后重新启动 DSH 并重新检测。已经安装但仍找不到时，可在高级设置中指定 python.exe；插件不会自动安装软件。' : 'Python 环境暂时不能正常加载 PyMuPDF。请检查安装或自定义解释器路径；如果使用 py -3，请确认该解释器里已安装 PyMuPDF，然后重新检测。'), fixHint ? h('div', { className: 'rw-compat-command' }, h('code', null, fixHint), h('button', { type: 'button', className: 'rw-text-button', onClick: () => copyFixCommand(fixHint) }, '复制命令')) : null) : null,
+            caps.configWarning ? h('div', { className: 'rw-alert is-warn rw-compat-warning', role: 'status' }, h(Icon, { name: 'warning', size: 16 }), h('div', null, h('strong', null, '自定义设置未生效'), h('p', null, `${caps.configWarning} 在下方重新保存或留空保存即可覆盖。`))) : null,
+            h('button', { type: 'button', className: 'rw-text-button rw-compat-toggle', 'aria-expanded': compatAdvanced, onClick: () => setCompatAdvanced(value => !value) }, compatAdvanced ? '收起高级路径设置' : '高级：自定义 Edge 或 Python 路径（通常不需要）'),
+            compatAdvanced ? h('div', { className: 'rw-compat-advanced' },
+              h('div', { className: 'rw-compat-form' }, h('label', { className: 'rw-compat-label', htmlFor: 'rw-edge-path' }, 'Microsoft Edge 程序路径'), h('div', { className: 'rw-compat-input-row' }, h('input', { id: 'rw-edge-path', type: 'text', value: edgePathDraft, onChange: e => setEdgePathDraft(e.target.value), placeholder: '留空自动检测，例如 C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe', spellCheck: false, disabled: Boolean(busy || compatBusy) }), h('button', { type: 'button', className: 'rw-secondary', disabled: Boolean(busy || compatBusy), onClick: () => saveCapabilityPath('edge') }, compatBusy === 'edge' ? '保存中…' : edgePathDraft.trim() ? '保存并检测' : '恢复自动检测')), h('p', { className: 'rw-field-help' }, '只接受本机 msedge.exe 的绝对路径；设置保存在 DSH 数据目录，不会写入简历资料。')),
+              h('div', { className: 'rw-compat-form' }, h('label', { className: 'rw-compat-label', htmlFor: 'rw-python-path' }, 'Python 解释器路径'), h('div', { className: 'rw-compat-input-row' }, h('input', { id: 'rw-python-path', type: 'text', value: pythonPathDraft, onChange: e => setPythonPathDraft(e.target.value), placeholder: '留空自动检测，例如 C:\\Users\\你\\AppData\\Local\\Programs\\Python\\Python312\\python.exe', spellCheck: false, disabled: Boolean(busy || compatBusy) }), h('button', { type: 'button', className: 'rw-secondary', disabled: Boolean(busy || compatBusy), onClick: () => saveCapabilityPath('python') }, compatBusy === 'python' ? '保存中…' : pythonPathDraft.trim() ? '保存并检测' : '恢复自动检测')), h('p', { className: 'rw-field-help' }, '只接受本机 python.exe 的绝对路径；必须能 import pymupdf。每次保存都会重新探测，不会执行安装或修改 PATH。'))) : null))
+        const jobList = h('section', { className: 'rw-side-card rw-jobs' },
+          h('div', { className: 'rw-jobs-head' }, h('div', { className: 'rw-card-kicker' }, '最近投递'), h('button', { type: 'button', className: 'rw-text-button', onClick: refresh, disabled: loading }, '刷新状态')),
+          jobs.length ? jobs.map(job => {
+            const st = statusMap[job.status] || { label: job.status, tint: 'amber' }
+            const isDraft = job.status === 'draft_ready', canCancel = job.status === 'queued' || job.status === 'running'
+            const retryKey = 'retry_export:' + job.id, cancelKey = 'cancel_job:' + job.id
+            const hasProblem = job.status === 'failed' || job.status === 'needs_revision'
+            return h('div', { key: job.id, className: 'rw-job' },
+              h('div', { className: 'rw-job-top' }, h('span', { className: 'rw-status rw-status-' + st.tint }, h('span', { className: 'rw-status-dot' }), st.label), h('span', { className: 'rw-job-time' }, shortTime(job.createdAt))),
+              h('div', { className: 'rw-job-title' }, job.role + ' · ' + job.company),
+              h('div', { className: 'rw-job-meta' }, job.legacy ? '旧版任务 · 按原始简历基线' : job.migratedFrom ? '旧版迁移 · 从个人资料库提取' : '从个人资料库提取'),
+              job.status === 'done' ? h('div', { className: 'rw-job-result' }, h('code', { title: job.outputPath }, job.outputName), h('button', { type: 'button', className: 'rw-text-button', onClick: () => openOutput(job), disabled: opening === job.id }, h(Icon, { name: 'folder', size: 14 }), opening === job.id ? '打开中…' : '打开所在文件夹')) : null,
+              job.note && job.status !== 'done' ? h('div', { className: 'rw-job-note' + (hasProblem ? ' is-error' : isDraft ? ' is-draft' : '') }, job.note) : null,
+              job.status === 'done' && job.validation ? h('div', { className: 'rw-job-ok' }, h(Icon, { name: 'check', size: 13 }), '已核对：' + job.validation.pages + ' 页 · ' + job.validation.chars + ' 个文字') : null,
+              isDraft ? h('div', { className: 'rw-job-actions' }, h('button', { type: 'button', className: 'rw-secondary rw-job-retry', onClick: () => handleJobAction('retry_export', job), disabled: Boolean(busy || compatBusy || jobActionBusy) }, jobActionBusy === retryKey ? '正在重新导出…' : '重试导出 PDF')) : null,
+              canCancel ? h('div', { className: 'rw-job-actions' }, h('button', { type: 'button', className: 'rw-text-button is-danger', onClick: () => handleJobAction('cancel_job', job), disabled: Boolean(busy || compatBusy || jobActionBusy) }, jobActionBusy === cancelKey ? '正在取消…' : '取消等待中的任务')) : null,
+              job.status === 'running' ? h('div', { className: 'rw-progress' }, h('span', null)) : null,
+              job.selection && job.selection.projects && job.selection.projects.length ? h('div', { className: 'rw-selected-line' }, '本次选材：' + job.selection.projects.map(x => x.id).join('、')) : null)
+          }) : h('div', { className: 'rw-no-jobs' }, '还没有生成任务。把你的目标岗位和 JD 交给 DSH 吧。'))
+        body = h('div', { className: 'rw-panel rw-generate' }, compatCard, h('div', { className: 'rw-generate-grid' }, h('section', { className: 'rw-form-card' }, h('div', { className: 'rw-form-head' }, h('div', null, h('h2', null, '把这份 JD 交给 DSH'), h('p', null, '不再选择旧简历。DSH 直接在你的个人信息与职业素材中找证据，组装最相关的一版。')), h('span', { className: 'rw-form-badge' }, h(Icon, { name: 'arrow', size: 15 }), '事实库 v2')), h('div', { className: 'rw-form-row' }, h('label', { className: 'rw-field' }, h('span', { className: 'rw-label' }, '目标岗位'), h('input', { type: 'text', value: form.role, onChange: e => updateForm('role', e.target.value), placeholder: '如：软件研发工程师', maxLength: 80, disabled: busy })), h('label', { className: 'rw-field' }, h('span', { className: 'rw-label' }, '公司名'), h('input', { type: 'text', value: form.company, onChange: e => updateForm('company', e.target.value), placeholder: '如：某科技有限公司', maxLength: 80, disabled: busy }))), h('label', { className: 'rw-field' }, h('span', { className: 'rw-label' }, '岗位描述（JD）', h('span', { className: 'rw-label-hint' }, `${form.jd.length} 字`)), h('textarea', { value: form.jd, onChange: e => updateForm('jd', e.target.value), rows: 13, placeholder: '把招聘页面上的岗位职责、任职要求粘贴到这里…\n\nDSH 会先拆解要求，再从职业素材库中选择已确认的事实与角色视角。', maxLength: 30000, disabled: busy })), h('div', { className: 'rw-field-help' }, '目标城市从本次 JD 获取，不再沿用某份旧简历的意向城市。资料库中未确认的冲突不会进入成品。'), submitError ? h('div', { className: 'rw-alert is-error rw-form-alert' }, h(Icon, { name: 'warning', size: 17 }), h('div', null, submitError)) : null, h('div', { className: 'rw-submit-row' }, h('div', { className: 'rw-submit-note' }, !workspaceOk ? h(React.Fragment, null, h(Icon, { name: 'warning', size: 15 }), '先切到简历工作区的会话') : mode === 'edit-only' ? h(React.Fragment, null, h(Icon, { name: 'warning', size: 15 }), '资料仍可维护；先配置模型再生成') : mode === 'draft' ? h(React.Fragment, null, h(Icon, { name: 'warning', size: 15 }), 'PDF 工具未齐：只保存草稿，不交付最终 PDF') : h(React.Fragment, null, h(Icon, { name: 'check', size: 15 }), mode === 'ready' ? '收件会话与 PDF 条件已就绪' : '收件会话已就绪')), h('button', { type: 'button', className: 'rw-primary', onClick: submitGenerate, disabled: !canSubmit }, busy ? h('span', { className: 'rw-spinner is-light' }) : h(Icon, { name: 'spark', size: 17 }), busy ? '正在交给 DSH…' : mode === 'edit-only' ? '先配置 DSH 模型' : mode === 'draft' ? '生成简历草稿（暂不能导出 PDF）' : '交给 DSH 生成', !busy ? h(Icon, { name: 'arrow', size: 17 }) : null))), h('aside', { className: 'rw-side' }, sessionCard, flowCard, jobList)), h('p', { className: 'rw-footnote' }, 'v2：每次生成都从事实库重新选材。结果可只保留与 JD 相关的经历；未确认冲突、手工新增的未验证内容不会被自动当成事实。旧任务保留为历史。'))
       }
 
       const modalNode = modal ? h('div', { className: 'rw-modal-mask', role: 'dialog', 'aria-modal': true, 'aria-label': modal.title, onMouseDown: e => { if (e.target === e.currentTarget && !busy) setModal(null) } },
@@ -1309,6 +1417,50 @@ window.__ModuleLoader__.load({
       .rw-no-jobs { padding: 4px 0 6px; color: var(--rw-muted); font-size: 13px; line-height: 1.8; }
       .rw-selected-line { margin-top: 5px; color: var(--rw-muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 
+      /* ── 生成条件：先讲清能力边界，再引导补齐；不阻断资料维护 ───────── */
+      .rw-compat { margin: 0 0 18px; padding: 20px 22px; border: 1px solid #E2D3C2; border-radius: 12px; background: linear-gradient(135deg, #FFF9F2 0%, #FAF4EA 100%); box-shadow: var(--rw-shadow-sheet); }
+      .rw-compat-ready { border-color: #C9D9CF; background: linear-gradient(135deg, #F7FBF7 0%, #F6F3EA 100%); }
+      .rw-compat-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+      .rw-compat-copy { min-width: 0; }
+      .rw-compat .rw-card-kicker { margin-bottom: 4px; color: #7A604C; font-size: 11.5px; line-height: 1.6; font-weight: 600; letter-spacing: .1em; }
+      .rw-compat h3 { margin: 0; color: var(--rw-ink); font-family: var(--rw-serif); font-size: 21px; line-height: 1.5; font-weight: 600; letter-spacing: -.01em; }
+      .rw-compat-copy p { margin: 5px 0 0; color: #62564C; font-size: 13px; line-height: 1.8; }
+      .rw-compat-refresh { flex: none; min-height: 38px; background: rgba(255, 253, 249, .82); }
+      .rw-compat-refresh svg { flex: none; }
+      .rw-compat-rows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 15px; }
+      .rw-compat-row { min-width: 0; padding: 11px 12px; border: 1px solid #E9DDD0; border-radius: 9px; background: rgba(255, 253, 249, .76); }
+      .rw-compat-row.is-bad { border-color: #ECD0C4; background: #FFF9F5; }
+      .rw-compat-row.is-unknown { border-color: #E7D4B6; background: #FFFCF5; }
+      .rw-compat-row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+      .rw-compat-name { color: var(--rw-ink-soft); font-size: 12.5px; line-height: 1.6; font-weight: 600; }
+      .rw-compat-state { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 11.8px; line-height: 1.6; font-weight: 600; white-space: nowrap; }
+      .rw-compat-state.is-ok { color: var(--rw-success); }
+      .rw-compat-state.is-bad { color: var(--rw-error); }
+      .rw-compat-state.is-unknown { color: var(--rw-warning); }
+      .rw-compat-detail { margin: 5px 0 0; color: var(--rw-muted); font-size: 12px; line-height: 1.75; overflow-wrap: anywhere; }
+      .rw-compat-help { margin-top: 11px; padding: 10px 13px; border-left: 3px solid #D6A58C; border-radius: 0 8px 8px 0; background: #FFFAF3; color: #615044; font-size: 12.5px; line-height: 1.78; }
+      .rw-compat-help.is-neutral { border-left-color: #D7B77D; background: #FFFBF1; }
+      .rw-compat-help strong { display: block; margin-bottom: 2px; color: var(--rw-ink-soft); font-weight: 600; }
+      .rw-compat-help p { margin: 0; }
+      .rw-compat-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+      .rw-compat-command code { max-width: 100%; padding: 5px 9px; border: 1px solid #E5D6C8; border-radius: 6px; background: var(--rw-sheet); color: #4E392D; font-family: var(--rw-mono); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; user-select: all; }
+      .rw-compat-command .rw-text-button { color: var(--rw-accent); font-size: 12.5px; }
+      .rw-compat-warning { margin: 12px 0 0; }
+      .rw-compat-toggle { margin-top: 9px; padding-left: 0; color: #716151; font-size: 12.3px; line-height: 1.7; text-align: left; white-space: normal; }
+      .rw-compat-advanced { display: flex; flex-direction: column; gap: 13px; margin-top: 10px; padding-top: 14px; border-top: 1px dashed #DFCCB9; }
+      .rw-compat-form { min-width: 0; }
+      .rw-compat-label { display: block; margin-bottom: 6px; color: var(--rw-ink-soft); font-size: 12.5px; line-height: 1.6; font-weight: 600; }
+      .rw-compat-input-row { display: flex; align-items: stretch; gap: 8px; }
+      .rw-compat-input-row input { flex: 1; min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--rw-control); border-radius: 8px; outline: none; background: #FEFCF7; color: var(--rw-ink); font: inherit; font-size: 12.5px; transition: border-color .16s ease, box-shadow .16s ease; }
+      .rw-compat-input-row input:focus { border-color: var(--rw-accent); box-shadow: 0 0 0 3px rgba(161, 78, 52, .12); }
+      .rw-compat-input-row input::placeholder { color: var(--rw-muted); opacity: 1; }
+      .rw-compat-input-row .rw-secondary { flex: none; min-height: 38px; padding: 6px 12px; background: var(--rw-sheet); white-space: normal; }
+      .rw-compat-form .rw-field-help { margin-top: 6px; font-size: 12px; line-height: 1.7; }
+      .rw-job-note.is-draft { border: 1px solid #EAD3B3; color: #6E491B; background: var(--rw-warning-soft); }
+      .rw-job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; }
+      .rw-job-actions .rw-secondary { min-height: 34px; padding: 5px 11px; background: var(--rw-sheet); white-space: normal; }
+      .rw-job-actions .rw-text-button { padding-left: 2px; }
+
       /* ── 编辑抽屉：一张从右侧滑入的整高暖纸 ───────────────────────── */
       .rw-editor-mask { position: fixed; inset: 0; z-index: 10000; display: flex; justify-content: flex-end; background: rgba(42, 30, 21, .44); animation: rw-veil-in .18s ease both; }
       .rw-editor-panel { display: flex; flex-direction: column; width: min(620px, 96vw); height: 100%; max-height: 100vh; color: var(--rw-ink); background: #FAF8F3; border-left: 1px solid #E2D4C4; box-shadow: -24px 0 64px rgba(55, 36, 20, .18); animation: rw-drawer-in .22s cubic-bezier(.22, .8, .3, 1) both; }
@@ -1559,6 +1711,11 @@ window.__ModuleLoader__.load({
         .rw-skill-grid { grid-template-columns: 1fr; }
         .rw-ability-card { padding: 21px 19px 16px; }
         .rw-ability-card .rw-item-title { font-size: 20px; }
+        .rw-compat { padding: 18px 17px; }
+        .rw-compat-head { flex-direction: column; gap: 10px; }
+        .rw-compat-rows { grid-template-columns: 1fr; }
+        .rw-compat-input-row { flex-direction: column; }
+        .rw-compat-input-row .rw-secondary { width: 100%; }
         .rw-generate .rw-form-card { padding: 23px 19px 21px; }
         .rw-form-head { flex-wrap: wrap; gap: 10px; }
         .rw-form-head h2 { font-size: 24px; }

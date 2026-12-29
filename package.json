@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-resume-workbench",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
-  "description": "A Windows-only resume workbench inside DSH with structured career facts, evidence-gated skill labels, per-job resume generation, and traceable local delivery records.",
+  "description": "A Windows-only resume workbench inside DSH with traceable career facts, per-job resume drafts, recoverable verified PDF delivery, and read-only environment diagnostics.",
   "license": "MIT",
   "repository": {
     "type": "git",

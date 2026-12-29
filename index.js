@@ -8,10 +8,9 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import os from 'node:os'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
-import { spawnSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import {
   APP_NAME, DEFAULT_ROOT_NAME, LAYOUT_VERSION, canonicalPath, pathKey, isDirectory, isFile,
   resolveDesktopDir, createLayout, bootstrapV3, ensureRuntimeDirs,
@@ -20,6 +19,11 @@ import {
 import { RULESET_VERSION, LIBRARY_TOOL_DESCRIPTION, JOB_TOOL_DESCRIPTION, buildAgentPrompt } from './lib/rules.js'
 import { sanitizeNamePart, makeRecordFolderName, buildOutputName, basicValue } from './lib/naming.js'
 import { migrateLegacyFiles } from './lib/migrate.js'
+import {
+  capabilityConfigFile, chooseCapabilityMode, detectLocalCapabilities, readCapabilityConfig,
+  summarizeModelCatalog, validatorInstallHint, writeCapabilityConfig,
+} from './lib/capabilities.js'
+import { PdfEnvironmentError, deliverPdf } from './lib/pdf-delivery.js'
 import {
   RootConflictError, createManagedRoot, ensureRootMarker, entryExists, inspectRoot, resolveInitialRoot,
   rootConfigFile, suggestedRootPath, writeRootLocation,
@@ -43,6 +47,67 @@ const ENTITIES = ['skills', 'abilities', 'projects', 'experiences']
 const ENTITY_LABEL = { skills: '技能', abilities: '能力', projects: '项目', experiences: '经历' }
 
 let runtime = null
+
+/** 自动化测试唯一替换执行器的接缝；生产环境始终使用真实探测与交付实现。 */
+export const capabilityHooks = {
+  detectLocal: options => detectLocalCapabilities(options),
+  summarizeModel: catalog => summarizeModelCatalog(catalog),
+  deliverPdf: options => deliverPdf(options),
+}
+
+function attachCapabilitySettings(rt) {
+  rt.capabilityConfigFile = capabilityConfigFile()
+  const loaded = readCapabilityConfig(rt.capabilityConfigFile)
+  rt.capabilitySettings = loaded.values
+  rt.capabilityConfigWarning = loaded.warning
+  rt.capabilities = null
+  rt.capabilityRuntimeFailure = null
+  return rt
+}
+
+async function probeModel(rt) {
+  let controller
+  try {
+    controller = typeof rt.ctx?.get === 'function' ? rt.ctx.get('modelController') : rt.ctx?.modelController
+  } catch { controller = undefined }
+  if (!controller || typeof controller.catalog !== 'function') {
+    return { status: 'unknown', reason: 'model-service-unavailable', configuredCount: 0, detail: '当前 DSH 没有提供可读取的模型目录；可以尝试生成，若模型调用失败请检查 DSH 设置。' }
+  }
+  try {
+    const summary = capabilityHooks.summarizeModel(await controller.catalog())
+    if (summary.status === 'missing') return { ...summary, detail: 'DSH 没有报告可路由的模型。请先在 DSH 的模型设置中配置提供方和模型，再回来重新检测。' }
+    if (summary.status === 'configured') return { ...summary, detail: 'DSH 已配置可路由模型；这不代表余额、网络或上游服务一定可用。' }
+    return { ...summary, detail: '模型目录格式无法识别，可以尝试生成；若失败请查看 DSH 会话错误。' }
+  } catch {
+    return { status: 'unknown', reason: 'catalog-unavailable', configuredCount: 0, detail: '暂时无法读取 DSH 模型目录，可以尝试生成；若失败请查看 DSH 会话错误。' }
+  }
+}
+
+async function probeCapabilities(rt, { force = false } = {}) {
+  if (!force && rt.capabilities) return rt.capabilities
+  if (force) rt.capabilityRuntimeFailure = null
+  let local
+  try {
+    local = capabilityHooks.detectLocal({ values: rt.capabilitySettings || {} })
+  } catch {
+    local = {
+      edge: { status: 'missing', reason: 'detection-failed', configured: false, detail: '自动检测 Edge 时发生错误，请检查安装或在高级设置中指定程序路径。' },
+      validator: { status: 'missing', reason: 'detection-failed', configured: false, attempts: [], detail: '自动检测 Python/PyMuPDF 时发生错误，请检查安装或在高级设置中指定解释器路径。' },
+    }
+  }
+  if (rt.capabilityRuntimeFailure) {
+    const failure = rt.capabilityRuntimeFailure
+    if (failure.component === 'edge') local.edge = { status: 'missing', reason: failure.code, runtimeFailure: true, configured: Boolean(local.edge?.configured), detail: failure.message }
+    if (failure.component === 'validator') local.validator = { status: 'missing', reason: failure.code, runtimeFailure: true, configured: Boolean(local.validator?.configured), attempts: [], detail: failure.message }
+  }
+  const model = await probeModel(rt)
+  const result = { version: 1, checkedAt: nowIso(), model, edge: local.edge, validator: local.validator, settings: { edgePath: rt.capabilitySettings?.edgePath || '', pythonPath: rt.capabilitySettings?.pythonPath || '' } }
+  result.validator.installHint = validatorInstallHint(result.validator)
+  Object.assign(result, chooseCapabilityMode(result))
+  if (rt.capabilityConfigWarning) result.configWarning = rt.capabilityConfigWarning
+  rt.capabilities = result
+  return result
+}
 
 function requireRuntime() {
   if (!runtime) throw new Error('简历工作台还没有初始化。')
@@ -88,7 +153,7 @@ function runtimeFromManagedRoot(root, { desktopDir, configFile, configured = fal
     seeded: initialized ? seeded : boot.seeded, initialized: Boolean(initialized || boot.initialized), workspaceService: undefined, ctx: undefined,
   }
   refreshRecordIndex(rt)
-  return rt
+  return attachCapabilitySettings(rt)
 }
 
 function conflictRuntime({ finding, desktopDir, configFile }) {
@@ -98,11 +163,11 @@ function conflictRuntime({ finding, desktopDir, configFile }) {
     configured: Boolean(finding.configured), legacyFound: finding.legacyFound || '',
     suggestedRoot: finding.suggestedRoot || suggestedRootPath(candidate),
   }
-  return {
+  return attachCapabilitySettings({
     mode: 'conflict', root: '', layout: null, desktopDir, configFile, conflict: info,
     workspace: { status: 'conflict', id: null, title: '简历工作台', error: '' }, recordIndex: new Map(),
     seeded: [], initialized: false, workspaceService: undefined, ctx: undefined,
-  }
+  })
 }
 
 function prepareRuntime() {
@@ -128,7 +193,7 @@ function prepareRuntime() {
       seeded: [], initialized: false, workspaceService: undefined, ctx: undefined,
     }
     refreshRecordIndex(rt)
-    return rt
+    return attachCapabilitySettings(rt)
   }
   throw new Error('无法确定工作台的数据位置。')
 }
@@ -286,6 +351,27 @@ async function chooseRootLocation(rt, payload) {
   const registry = registryFromContext(next.ctx)
   if (registry) { next.workspaceService = registry; await reconcileWorkspace(next, registry) } else attachWorkspace(next.ctx, next)
   return { root: next.root, rootState: 'managed', workspace: workspaceSnapshot(next), migration: null }
+}
+
+async function configureCapability(rt, payload) {
+  requireRuntime()
+  const tool = payload?.tool
+  if (!['edge', 'python'].includes(tool)) throw new Error('要配置的工具必须是 edge 或 python。')
+  const raw = typeof payload?.path === 'string' ? payload.path.trim() : ''
+  if (raw) {
+    if (!path.isAbsolute(raw)) throw new Error('自定义工具路径必须是绝对路径；留空可恢复自动检测。')
+    const resolved = path.resolve(raw)
+    if (!isFile(resolved)) throw new Error(`指定的路径不存在或不是文件：${resolved}。没有保存设置。`)
+    if (tool === 'edge' && path.basename(resolved).toLowerCase() !== 'msedge.exe') throw new Error('Edge 自定义路径必须指向 Microsoft Edge 的 msedge.exe。没有保存设置。')
+    if (tool === 'python' && !/^python(?:\d+(?:\.\d+)?)?\.exe$/i.test(path.basename(resolved))) throw new Error('Python 自定义路径必须指向 python.exe（不支持 pythonw.exe 或启动器）。没有保存设置。')
+  }
+  const next = { ...(rt.capabilitySettings || {}) }
+  if (tool === 'edge') next.edgePath = raw ? path.resolve(raw) : ''
+  else next.pythonPath = raw ? path.resolve(raw) : ''
+  rt.capabilitySettings = writeCapabilityConfig(rt.capabilityConfigFile, next)
+  rt.capabilityConfigWarning = ''
+  rt.capabilities = null
+  return { saved: true, capabilities: await probeCapabilities(rt, { force: true }) }
 }
 
 // ---------------------------------------------------------------------------
@@ -555,6 +641,7 @@ function saveTask(task) {
   task.updatedAt = nowIso()
   writeJsonAtomic(path.join(dir, 'task.json'), task)
 }
+const exportLocks = new Set()
 function publicJob(task) {
   const layout = currentLayout()
   return {
@@ -564,6 +651,8 @@ function publicJob(task) {
     backupPath: task.backupPath || '', note: task.note || '', validation: task.validation || null, selection: task.selection || null,
     layoutVersion: layout.layoutVersion, recordFolder: task.recordFolder || '', migratedFrom: task.migratedFrom || '',
     rulesetVersion: task.rulesetVersion || (task.migratedFrom ? 'legacy-v2' : ''), hasOutput: Boolean(task.hasOutput ?? (task.status === 'done' && fs.existsSync(taskOutputPath(task)))),
+    blockers: Array.isArray(task.blockers) ? task.blockers : [], contentReadyAt: task.contentReadyAt || '',
+    lastExportAttemptAt: task.lastExportAttemptAt || '', completedAt: task.completedAt || '',
   }
 }
 function listJobs() {
@@ -586,13 +675,15 @@ function stampForFile(date = new Date()) {
   return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`
 }
 
-function createJob(agent, input) {
+async function createJob(agent, input) {
   const rt = requireRuntime(), layout = rt.layout
-  ensureRuntimeDirs(layout)
   if (!input || typeof input !== 'object') throw new Error('缺少生成参数。')
   const rawRole = cleanText(input.role, '目标岗位', 80), rawCompany = cleanText(input.company, '公司名', 80), jd = cleanText(input.jd, 'JD', 30000)
   if (!rawRole || !rawCompany) throw new Error('目标岗位和公司名都不能为空。')
   if (jd.length < 20) throw new Error('JD 内容太短，请粘贴完整的岗位描述。')
+  const capabilities = await probeCapabilities(rt, { force: true })
+  if (capabilities.model.status === 'missing') throw new Error('当前 DSH 会话还没有可用模型，不能开始生成简历。你的资料没有被改动，填写内容也仍保留在界面。请先在 DSH 的模型设置中配置提供方和模型，再回到工作台点击“重新检测”。')
+  ensureRuntimeDirs(layout)
   const profile = readProfile(); const material = readMaterial()
   const role = sanitizeNamePart(rawRole, '目标岗位', 50), company = sanitizeNamePart(rawCompany, '公司名', 50)
   const outputName = buildOutputName(profile, role, company)
@@ -607,7 +698,7 @@ function createJob(agent, input) {
     task = {
       schemaVersion: 3, layoutVersion: LAYOUT_VERSION, rulesetVersion: RULESET_VERSION, id, createdAt: now, updatedAt: now, status: 'queued',
       role, company, jd, profileRevision: profile.revision ?? 0, materialRevision: material.revision ?? 0,
-      recordFolder, outputFile: 'resume.pdf', outputName, note: '', events: [{ at: now, status: 'queued', note: '工作台已保存任务，准备交给当前 DSH 会话。' }],
+      recordFolder, outputFile: 'resume.pdf', outputName, note: '', blockers: [], events: [{ at: now, status: 'queued', note: '工作台已保存任务，准备交给当前 DSH 会话。' }],
     }
     rt.recordIndex.set(id, recordFolder)
   } else {
@@ -618,7 +709,7 @@ function createJob(agent, input) {
     }
     task = {
       schemaVersion: 2, rulesetVersion: RULESET_VERSION, id, createdAt: now, updatedAt: now, status: 'queued', role, company, jd,
-      profilePath: layout.profilePath, materialPath: layout.materialPath, outputName, outputPath, backupPath, note: '',
+      profilePath: layout.profilePath, materialPath: layout.materialPath, outputName, outputPath, backupPath, note: '', blockers: [],
       events: [{ at: now, status: 'queued', note: '工作台已保存任务，准备交给当前 DSH 会话。' }],
     }
   }
@@ -633,17 +724,7 @@ function createJob(agent, input) {
   return task
 }
 
-function verifyPdf(filePath) {
-  const code = 'import sys\nimport pymupdf\nd = pymupdf.open(sys.argv[1])\nprint(len(d))\nt = "".join(p.get_text("text") for p in d)\nprint(len(t.strip()))\nd.close()'
-  const result = spawnSync('python', ['-c', code, filePath], { encoding: 'utf8', timeout: 30000 })
-  if (result.error) throw new Error(`无法验证 PDF：${result.error.message}`)
-  if (result.status !== 0) throw new Error(`无法验证 PDF：${(result.stderr || result.stdout || 'PDF 解析失败').trim().slice(-500)}`)
-  const lines = String(result.stdout || '').trim().split(/\r?\n/), pages = Number(lines[lines.length - 2]), chars = Number(lines[lines.length - 1])
-  if (!Number.isFinite(pages) || !Number.isFinite(chars)) throw new Error('无法读取 PDF 的页数或文本。')
-  return { pages, chars }
-}
-
-function renderHtmlToTaskPdf(task, htmlArg) {
+function resolveHtmlForDelivery(task, htmlArg) {
   const layout = currentLayout()
   const taskDir = taskDirOf(task)
   const htmlPath = htmlArg ? (path.isAbsolute(htmlArg) ? path.resolve(htmlArg) : path.resolve(layout.root, htmlArg)) : path.join(taskDir, 'resume.html')
@@ -652,32 +733,54 @@ function renderHtmlToTaskPdf(task, htmlArg) {
   const stat = fs.statSync(htmlPath)
   if (stat.size < 100) throw new Error('简历 HTML 内容过少，无法导出。')
   if (stat.size > 3 * 1024 * 1024) throw new Error('简历 HTML 超过 3 MB，请去掉无关的大资源后重试。')
-  const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(f => fs.existsSync(f))
-  if (!edge) throw new Error('插件 Host 没有找到本机 Microsoft Edge，无法导出 PDF。')
-  const modern = layout.mode === 'v3'
-  const draftPdf = modern ? path.join(taskDir, `.resume.candidate-${randomUUID()}.pdf`) : path.join(taskDir, 'resume.pdf')
-  if (!modern && fs.existsSync(draftPdf)) fs.rmSync(draftPdf, { force: true })
-  const edgeProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-workbench-edge-'))
-  let render
-  try {
-    try {
-      render = spawnSync(edge, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${edgeProfile}`, '--no-pdf-header-footer', '--virtual-time-budget=4000', `--print-to-pdf=${draftPdf}`, pathToFileURL(htmlPath).href], { encoding: 'utf8', timeout: 90000, windowsHide: true })
-    } finally { try { fs.rmSync(edgeProfile, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 }) } catch { /* OS temp cleanup */ } }
-    if (!fs.existsSync(draftPdf) || fs.statSync(draftPdf).size === 0) { const detail = `${render?.error?.message || ''} ${render?.stderr || render?.stdout || ''}`.trim().slice(-700); throw new Error(`Edge 没有导出 PDF。${detail || '请检查 HTML 是否能正常渲染。'}`) }
-    const validation = verifyPdf(draftPdf)
-    if (validation.pages !== 1) throw new Error(`导出的 PDF 当前是 ${validation.pages} 页；必须修改 HTML 压缩成单页 A4 后再次标记 done。`)
-    if (validation.chars < 120) throw new Error('导出的 PDF 提取到的文字过少，可能为空页、乱码或字体未渲染；请检查 HTML 后再交付。')
-    if (modern) {
-      const finalPdf = path.join(taskDir, 'resume.pdf')
-      fs.renameSync(draftPdf, finalPdf)
-      return { ...validation, renderer: '本机 Edge 无头导出（插件 Host）' }
-    }
-    fs.mkdirSync(path.dirname(task.outputPath), { recursive: true }); fs.copyFileSync(draftPdf, task.outputPath)
-    return { ...validation, renderer: '本机 Edge 无头导出（插件 Host）' }
-  } catch (error) {
-    if (modern && fs.existsSync(draftPdf)) { try { fs.rmSync(draftPdf, { force: true }) } catch { /* best effort */ } }
-    throw error
-  }
+  return htmlPath
+}
+
+function blockersForSnapshot(caps) {
+  const blockers = []
+  if (caps.edge.status !== 'ready') blockers.push({ code: caps.edge.reason || 'edge-missing', component: 'edge', message: caps.edge.detail || '没有找到可用的 Microsoft Edge，PDF 尚不能导出。' })
+  if (caps.validator.status !== 'ready') blockers.push({ code: caps.validator.reason || 'validator-missing', component: 'validator', message: caps.validator.detail || '没有找到可用的 Python 与 PyMuPDF，PDF 尚不能核验。' })
+  return blockers
+}
+
+function blockersForEnvironmentError(error) {
+  const component = String(error.reason || '').startsWith('edge') ? 'edge' : 'validator'
+  return [{ code: error.reason || `${component}-failed`, component, message: String(error.message || 'PDF 环境暂时不可用。').slice(0, 700) }]
+}
+
+function draftReadyNote(blockers) {
+  return `简历草稿已保存并通过内容检查；目前还不能交付最终 PDF。${blockers.map(item => item.message).join(' ')} 环境补齐后请点击“重新检测”，再点击“重试导出”，不需要重新生成简历。`
+}
+
+function markDraftReady(task, blockers) {
+  const now = nowIso()
+  task.status = 'draft_ready'; task.note = draftReadyNote(blockers); task.blockers = blockers
+  task.validation = null; task.hasOutput = false; task.lastExportAttemptAt = now
+  if (!Array.isArray(task.events)) task.events = []
+  task.events.push({ at: now, status: 'draft_ready', note: task.note })
+  saveTask(task)
+}
+
+function performDelivery(task, caps) {
+  const taskDir = taskDirOf(task)
+  return capabilityHooks.deliverPdf({
+    mode: runtime.layout.mode, taskDir,
+    htmlPath: path.join(taskDir, task.htmlFile || 'resume.html'),
+    outputPath: taskOutputPath(task), edge: caps.edge, validator: caps.validator,
+  })
+}
+
+function noteRuntimeCapabilityFailure(rt, error) {
+  rt.capabilityRuntimeFailure = blockersForEnvironmentError(error)[0]
+  rt.capabilities = null
+}
+
+function markCompleted(task, validation, note) {
+  task.status = 'done'; task.completedAt = nowIso(); task.validation = validation
+  task.blockers = []; task.hasOutput = true; task.note = note
+  if (runtime.layout.mode === 'v3') task.outputFile = 'resume.pdf'
+  if (!Array.isArray(task.events)) task.events = []
+  task.events.push({ at: task.completedAt, status: 'done', note })
 }
 
 function validateSelection(task) {
@@ -719,27 +822,124 @@ function validateSelection(task) {
   }
 }
 
-function updateJob(args) {
+async function updateJob(args) {
   const task = readTask(args?.id), layout = currentLayout(), status = args?.status
   if (!['running', 'done', 'failed'].includes(status)) throw new Error('status 必须是 running、done 或 failed。')
-  let note = typeof args.note === 'string' ? args.note.trim().slice(0, 2000) : '', validation = task.validation || null, selection = task.selection || null
-  if (status === 'running') { if (task.status === 'done') throw new Error('已完成的任务不能再改回 running。'); task.status = 'running' }
-  else if (status === 'failed') { if (!note) throw new Error('标记 failed 时必须说明 note。'); task.status = 'failed' }
-  else {
-    if (args.outputPath !== undefined) {
-      const requested = cleanText(args.outputPath, 'outputPath', 400)
-      const supplied = path.isAbsolute(requested) ? path.resolve(requested) : path.resolve(layout.root, requested)
-      if (supplied.toLowerCase() !== path.resolve(taskOutputPath(task)).toLowerCase()) throw new Error(`输出路径由任务固定为 ${taskOutputPath(task)}；请只提交 htmlPath，由插件导出。`)
-    }
-    selection = validateSelection(task)
-    validation = renderHtmlToTaskPdf(task, typeof args.htmlPath === 'string' ? args.htmlPath.trim() : '')
-    task.status = 'done'; task.completedAt = nowIso(); task.selection = selection
-    if (layout.mode === 'v3') { task.hasOutput = true; task.outputFile = 'resume.pdf' }
-    if (!note) note = (task.schemaVersion || 1) < 2 ? '已从任务 HTML 导出并核对单页 PDF。' : '已从 HTML 导出并核对单页 PDF；选材清单引用均有效。'
+  if (task.status === 'cancelled') throw new Error('任务已由用户取消，不再接受任何处理或交付更新。')
+  if (task.status === 'done' && status !== 'done') throw new Error('已完成并核验交付的任务不能再改状态。')
+  let note = typeof args.note === 'string' ? args.note.trim().slice(0, 2000) : ''
+  if (status === 'running') {
+    if (['done', 'draft_ready'].includes(task.status)) throw new Error('这份简历内容已经通过检查，不能再改回 running。')
+    task.status = 'running'; task.note = note; task.validation = task.validation || null
+    if (!Array.isArray(task.events)) task.events = []
+    task.events.push({ at: nowIso(), status: 'running', note }); saveTask(task)
+    return { action: 'update', job: publicJob(task) }
   }
-  task.note = note; task.validation = validation; if (!Array.isArray(task.events)) task.events = []
-  task.events.push({ at: nowIso(), status, note }); saveTask(task)
-  return { action: 'update', job: publicJob(task) }
+  if (status === 'failed') {
+    if (task.status === 'draft_ready') throw new Error('稿件已通过内容检查并保存为待导出草稿，不能改标为失败。请等待用户补齐环境后重试导出。')
+    if (!note) throw new Error('标记 failed 时必须说明 note。')
+    task.status = 'failed'; task.note = note; task.blockers = []
+    if (!Array.isArray(task.events)) task.events = []
+    task.events.push({ at: nowIso(), status: 'failed', note }); saveTask(task)
+    return { action: 'update', job: publicJob(task) }
+  }
+  if (task.status === 'done') throw new Error('这份简历已经完成并通过 PDF 核验，不能重复交付。')
+  if (exportLocks.has(task.id)) throw new Error('这份简历正在导出 PDF，请稍候再试。')
+  if (args.outputPath !== undefined) {
+    const requested = cleanText(args.outputPath, 'outputPath', 400)
+    const supplied = path.isAbsolute(requested) ? path.resolve(requested) : path.resolve(layout.root, requested)
+    if (supplied.toLowerCase() !== path.resolve(taskOutputPath(task)).toLowerCase()) throw new Error(`输出路径由任务固定为 ${taskOutputPath(task)}；请只提交 htmlPath，由插件导出。`)
+  }
+  const selection = validateSelection(task)
+  const htmlPath = resolveHtmlForDelivery(task, typeof args.htmlPath === 'string' ? args.htmlPath.trim() : '')
+  exportLocks.add(task.id)
+  try {
+    // 先把内容层已通过检查的稿件落盘。即使导出进程失败或中断，也无需重新调用模型。
+    task.selection = selection; task.contentReadyAt = nowIso(); task.htmlFile = path.basename(htmlPath)
+    task.htmlSha256 = createHash('sha256').update(fs.readFileSync(htmlPath)).digest('hex')
+    task.status = 'draft_ready'; task.note = '简历稿件已通过内容检查，正在导出并核验 PDF。'; task.blockers = []; task.validation = null; task.hasOutput = false
+    saveTask(task)
+    const caps = await probeCapabilities(runtime)
+    if (!caps.canDeliverPdf) {
+      markDraftReady(task, blockersForSnapshot(caps))
+      return { action: 'update', draft: true, job: publicJob(task) }
+    }
+    let validation
+    try {
+      validation = performDelivery(task, caps)
+    } catch (error) {
+      if (error instanceof PdfEnvironmentError) {
+        noteRuntimeCapabilityFailure(runtime, error)
+        markDraftReady(task, blockersForEnvironmentError(error))
+        return { action: 'update', draft: true, job: publicJob(task) }
+      }
+      task.status = 'needs_revision'; task.note = error.message; task.blockers = []; task.validation = null
+      if (!Array.isArray(task.events)) task.events = []
+      task.events.push({ at: nowIso(), status: 'needs_revision', note: task.note }); saveTask(task)
+      throw error
+    }
+    if (!note) note = (task.schemaVersion || 1) < 2 ? '已从任务 HTML 导出并核对单页 PDF。' : '已从 HTML 导出并核对单页 PDF；选材清单引用均有效。'
+    markCompleted(task, validation, note)
+    saveTask(task)
+    return { action: 'update', draft: false, job: publicJob(task) }
+  } finally {
+    exportLocks.delete(task.id)
+  }
+}
+
+async function retryExport(id) {
+  const rt = requireRuntime(), layout = rt.layout
+  const task = readTask(id)
+  if (task.status !== 'draft_ready') throw new Error(task.status === 'done' ? '这份简历已经交付并通过核验，无需重复导出。' : task.status === 'needs_revision' ? '这份草稿需要先调整内容或版式，不能仅靠重试导出完成。' : '只有已保存并通过内容检查的草稿可以重试导出。')
+  if (exportLocks.has(task.id)) throw new Error('这份简历正在导出 PDF，请稍候再试。')
+  exportLocks.add(task.id)
+  try {
+    const taskDir = taskDirOf(task)
+    const htmlFile = path.basename(String(task.htmlFile || 'resume.html'))
+    const htmlPath = path.join(taskDir, htmlFile)
+    if (!fs.existsSync(htmlPath)) throw new Error(`找不到已保存的简历草稿：${htmlPath}。请重新生成。`)
+    if (task.htmlSha256) {
+      const actual = createHash('sha256').update(fs.readFileSync(htmlPath)).digest('hex')
+      if (actual !== task.htmlSha256) throw new Error('草稿 HTML 在内容检查后被修改，工作台不能把它当作已检查的同一份稿件。请重新提交或重新生成。')
+    }
+    const caps = await probeCapabilities(rt, { force: true })
+    if (!caps.canDeliverPdf) {
+      markDraftReady(task, blockersForSnapshot(caps))
+      return { job: publicJob(task), exported: false, capabilities: caps }
+    }
+    task.lastExportAttemptAt = nowIso(); task.blockers = []
+    let validation
+    try {
+      validation = performDelivery(task, caps)
+    } catch (error) {
+      if (error instanceof PdfEnvironmentError) {
+        noteRuntimeCapabilityFailure(rt, error)
+        markDraftReady(task, blockersForEnvironmentError(error))
+        return { job: publicJob(task), exported: false, capabilities: await probeCapabilities(rt) }
+      }
+      task.status = 'needs_revision'; task.note = error.message; task.blockers = []; task.validation = null
+      if (!Array.isArray(task.events)) task.events = []
+      task.events.push({ at: nowIso(), status: 'needs_revision', note: task.note }); saveTask(task)
+      throw error
+    }
+    const defaultNote = (task.schemaVersion || 1) < 2 ? '已重新导出并核对单页 PDF。' : '已重新导出并核对单页 PDF；选材清单引用均有效。'
+    markCompleted(task, validation, defaultNote)
+    saveTask(task)
+    return { job: publicJob(task), exported: true, capabilities: caps }
+  } finally {
+    exportLocks.delete(task.id)
+  }
+}
+
+async function cancelJob(id, note) {
+  requireRuntime()
+  const task = readTask(id)
+  if (!['queued', 'running'].includes(task.status)) throw new Error(task.status === 'draft_ready' ? '草稿已经保存，不需要取消；可以在环境补齐后重试导出。' : '这个任务已经结束，不能再取消。')
+  const text = typeof note === 'string' && note.trim() ? note.trim().slice(0, 500) : '用户取消了等待中的任务。插件不会继续接受这份任务的生成或交付更新。'
+  task.status = 'cancelled'; task.note = text; task.blockers = []; task.cancelledAt = nowIso()
+  if (!Array.isArray(task.events)) task.events = []
+  task.events.push({ at: task.cancelledAt, status: 'cancelled', note: text }); saveTask(task)
+  return { job: publicJob(task) }
 }
 
 // ---------------------------------------------------------------------------
@@ -781,9 +981,10 @@ function jobToolDefinition() {
       const rt = requireRuntime()
       if (args.action === 'get') {
         const task = readTask(args.id), paths = taskPaths(task)
+        const activeHtmlPath = task.htmlFile ? path.join(paths.taskDir, path.basename(String(task.htmlFile))) : paths.htmlPath
         let photoDataUrl = ''
         try { const profile = readProfile(); if (profile?.basics?.showPhoto === true) photoDataUrl = photoDataUrlOf(profile) } catch { /* task still readable */ }
-        return { action: 'get', job: { ...task, ...paths }, profilePath: paths.profilePath, materialPath: paths.materialPath, taskDir: paths.taskDir, htmlPath: paths.htmlPath, selectionPath: paths.selectionPath, outputPath: paths.outputPath, photoDataUrl, rulesetVersion: task.rulesetVersion || RULESET_VERSION }
+        return { action: 'get', job: { ...task, ...paths, htmlPath: activeHtmlPath }, profilePath: paths.profilePath, materialPath: paths.materialPath, taskDir: paths.taskDir, htmlPath: activeHtmlPath, selectionPath: paths.selectionPath, outputPath: paths.outputPath, photoDataUrl, rulesetVersion: task.rulesetVersion || RULESET_VERSION }
       }
       if (args.action === 'list') return { action: 'list', jobs: listJobs() }
       if (args.action === 'update') return updateJob(args)
@@ -795,6 +996,7 @@ function photoDataUrlOf(profile) { try { return photoDataUrl(profile) } catch { 
 
 const COMMAND_ACTIONS = [
   'state', 'choose_root', 'generate', 'open', 'save_profile', 'save_material', 'resolve_conflict', 'upsert_entity', 'archive_entity', 'ensure_workspace', 'migrate_v2',
+  'refresh_capabilities', 'set_capability_path', 'retry_export', 'cancel_job',
   'save_basics', 'save_profile_entry', 'archive_profile_entry', 'restore_profile_entry', 'save_photo', 'edit_material',
 ]
 function parseCommandInput(rawInput) {
@@ -821,10 +1023,14 @@ async function commandResult(action, payload, agent) {
     const layout = rt.layout
     const profile = readProfile(), material = readMaterial()
     const migration = rt.mode === 'v2' ? { available: true, target: path.join(rt.desktopDir, DEFAULT_ROOT_NAME), from: rt.root } : rt.migration ? { available: false, completed: true, ...rt.migration } : { available: false }
-    return { rootState: 'managed', profile, material, skillViews: skillViews(material), proficiency: publicProficiency(), jobs: listJobs(), root: rt.root, photoDataUrl: photoDataUrl(profile), workspace: workspaceSnapshot(rt), pathMode: rt.mode, layoutVersion: layout.layoutVersion, title: layout.title, migration }
+    return { rootState: 'managed', profile, material, skillViews: skillViews(material), proficiency: publicProficiency(), jobs: listJobs(), root: rt.root, photoDataUrl: photoDataUrl(profile), workspace: workspaceSnapshot(rt), pathMode: rt.mode, layoutVersion: layout.layoutVersion, title: layout.title, migration, capabilities: await probeCapabilities(rt) }
   }
   const layout = rt.layout
-  if (action === 'generate') return { job: publicJob(createJob(agent, payload)) }
+  if (action === 'refresh_capabilities') return { capabilities: await probeCapabilities(rt, { force: true }) }
+  if (action === 'set_capability_path') return await configureCapability(rt, payload)
+  if (action === 'retry_export') return await retryExport(payload?.id)
+  if (action === 'cancel_job') return await cancelJob(payload?.id, payload?.note)
+  if (action === 'generate') return { job: publicJob(await createJob(agent, payload)) }
   if (action === 'open') {
     const task = readTask(payload?.id)
     const output = taskOutputPath(task)

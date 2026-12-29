@@ -164,12 +164,12 @@ test('保存技能只接受规范值，默认未评级，改等级保留证据�
   assert.equal(result.item.level, '精通'); assert.deepEqual(result.item.evidenceIds, ['fact-active'])
 })
 
-test('生成规则 4.0 只认 resumeLevel，禁止把内部状态、自评等级或同义词写进简历', () => {
-  assert.equal(RULESET_VERSION, '4.0.0')
+test('生成规则 4.1 只认 resumeLevel，禁止把内部状态、自评等级或同义词写进简历', () => {
+  assert.equal(RULESET_VERSION, '4.1.0')
   const prompt = buildAgentPrompt({ id: 'rw-test', role: '后端工程师', company: '示例公司', jd: '熟悉 Java 与 SQL。' }, {
     profilePath: 'P', materialPath: 'M', htmlPath: 'H', selectionPath: 'S', outputPath: 'O',
   })
-  assert.match(prompt, /规则版本：4\.0\.0/)
+  assert.match(prompt, /规则版本：4\.1\.0/)
   for (const required of [
     '只读字段 resumeLevel', 'resumeLevel 为 null', '只能列技能名称，不能写任何等级或替代评价',
     'level 只是本人自评', 'evidenceGap、needsCalibration、待补证据等内部状态不得出现在简历正文',
