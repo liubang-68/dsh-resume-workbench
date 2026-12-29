@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { canonicalPath, resolveDesktopDir } from '../lib/layout.js'
+import { inspectRoot } from '../lib/root-guard.js'
 
 const INDEX = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.js')).href
 const host = await import(INDEX)
@@ -53,6 +54,7 @@ test('新安装 Host：桌面初始化、自动登记、只写事实源、任务
   const root = path.join(desktop, '我的简历工作台')
   const state = await h.cmd('state')
   assert.equal(state.pathMode, 'v3'); assert.equal(state.layoutVersion, 3); assert.equal(state.title, '我的简历工作台'); assert.equal(state.root, canonicalPath(root)); assert.equal(state.workspace.status, 'registered'); assert.equal(state.workspace.title, '我的简历工作台')
+  assert.equal(state.rootState, 'managed'); assert.equal(inspectRoot(root).kind, 'managed'); assert.equal(fs.existsSync(path.join(root, '工作台数据', '归属标识.json')), true)
   assert.equal(registry.createCalls.length, 1); assert.equal(registry.createCalls[0].path, canonicalPath(root)); assert.equal(registry.createCalls[0].title, '我的简历工作台')
   assert.equal(state.migration.available, false); assert.equal(state.jobs.length, 0); assert.equal(state.profile.basics.name.value, ''); assert.equal(state.material.skills.length, 0)
   for (const rel of ['资料库/个人信息.json', '资料库/职业素材库.json', '工作台数据/状态.json', '使用说明.md']) assert.equal(fs.existsSync(path.join(root, rel)), true, rel)
@@ -131,6 +133,7 @@ test('显式迁移 Host：新根登记成功后才移除旧登记，运行时切
   assert.equal(migrated.migrated, true); assert.equal(migrated.root, canonicalPath(newRoot)); assert.equal(migrated.summary.taskCount, 0); assert.equal(migrated.workspace.status, 'registered'); assert.notEqual(migrated.workspace.id, oldWs.id); assert.equal(migrated.workspace.title, '我的简历工作台')
   assert.equal(registry.createCalls.length, 2); assert.equal(registry.items.has(oldWs.id), false); assert.equal(registry.items.size, 1)
   const after = await h.cmd('state'); assert.equal(after.pathMode, 'v3'); assert.equal(after.layoutVersion, 3); assert.equal(after.root, canonicalPath(newRoot)); assert.equal(after.profile.basics.name.value, '迁移用户'); assert.equal(after.material.revision, 6); assert.equal(after.migration.completed, true); assert.equal(after.workspace.status, 'registered')
+  assert.equal(inspectRoot(newRoot).kind, 'managed'); assert.equal(inspectRoot(newRoot).needsMarker, false)
   assert.equal(fs.readFileSync(path.join(oldWork, '个人信息.json'), 'utf8'), profileText); assert.equal(fs.readFileSync(path.join(oldWork, '职业素材库.json'), 'utf8'), materialText)
   assert.equal(fs.readFileSync(path.join(newRoot, '资料库', '个人信息.json'), 'utf8'), profileText)
   assert.equal(fs.existsSync(path.join(newRoot, 'AGENTS.md')), false); assert.equal(fs.existsSync(path.join(newRoot, '归档')), false)

@@ -14,12 +14,16 @@ import { createHash, randomUUID } from 'node:crypto'
 import { spawnSync, spawn } from 'node:child_process'
 import {
   APP_NAME, DEFAULT_ROOT_NAME, LAYOUT_VERSION, canonicalPath, pathKey, isDirectory, isFile,
-  resolveDesktopDir, locateStartup, createLayout, bootstrapV3, ensureRuntimeDirs,
+  resolveDesktopDir, createLayout, bootstrapV3, ensureRuntimeDirs,
   readState, updateState, nowIso, writeJsonAtomic,
 } from './lib/layout.js'
 import { RULESET_VERSION, LIBRARY_TOOL_DESCRIPTION, JOB_TOOL_DESCRIPTION, buildAgentPrompt } from './lib/rules.js'
 import { sanitizeNamePart, makeRecordFolderName, buildOutputName, basicValue } from './lib/naming.js'
 import { migrateLegacyFiles } from './lib/migrate.js'
+import {
+  RootConflictError, createManagedRoot, ensureRootMarker, entryExists, inspectRoot, resolveInitialRoot,
+  rootConfigFile, suggestedRootPath, writeRootLocation,
+} from './lib/root-guard.js'
 import {
   applyBasics, saveProfileEntry, setProfileEntryArchived, decodePhotoDataUrl, PHOTO_EXTENSIONS,
   saveMaterialEntity, setEntityArchived, setFactArchived, addCorrection,
@@ -43,6 +47,7 @@ let runtime = null
 function requireRuntime() {
   if (!runtime) throw new Error('简历工作台还没有初始化。')
   if (runtime.fatal) throw runtime.fatal instanceof Error ? runtime.fatal : new Error(String(runtime.fatal))
+  if (runtime.mode === 'conflict') throw new Error(`发现已有文件夹不是由简历工作台创建的：${runtime.conflict.candidate}。为保护原文件，没有向它写入任何内容。请先在工作台里选择其他位置。`)
   if (!runtime.layout) throw new Error('简历工作台没有可用的数据目录。')
   return runtime
 }
@@ -71,24 +76,61 @@ function refreshRecordIndex(rt) {
   }
 }
 
-function prepareRuntime() {
-  const desktopDir = resolveDesktopDir()
-  const startup = locateStartup({ desktopDir })
-  const base = createLayout(startup.root, startup.mode)
+function runtimeFromManagedRoot(root, { desktopDir, configFile, configured = false, initialized = false, seeded = [] }) {
+  const base = createLayout(root, 'v3')
+  const boot = bootstrapV3(base, TEMPLATES_DIR)
+  ensureRootMarker(base)
+  const canonicalRoot = canonicalPath(base.root)
+  const layout = createLayout(canonicalRoot, 'v3')
   const rt = {
-    mode: startup.mode, root: startup.root, layout: base, desktopDir, templatesDir: TEMPLATES_DIR,
-    workspace: { status: 'pending', id: null, title: base.title, error: '' }, recordIndex: new Map(),
-    seeded: [], initialized: false, workspaceService: undefined, ctx: undefined,
-  }
-  if (startup.mode === 'v3') {
-    const boot = bootstrapV3(base, TEMPLATES_DIR)
-    rt.root = canonicalPath(base.root)
-    rt.layout = createLayout(rt.root, 'v3')
-    rt.initialized = boot.initialized
-    rt.seeded = boot.seeded
+    mode: 'v3', root: canonicalRoot, layout, desktopDir, templatesDir: TEMPLATES_DIR, configFile, configured,
+    workspace: { status: 'pending', id: null, title: layout.title, error: '' }, recordIndex: new Map(),
+    seeded: initialized ? seeded : boot.seeded, initialized: Boolean(initialized || boot.initialized), workspaceService: undefined, ctx: undefined,
   }
   refreshRecordIndex(rt)
   return rt
+}
+
+function conflictRuntime({ finding, desktopDir, configFile }) {
+  const candidate = finding.root || finding.candidate
+  const info = {
+    candidate, reason: finding.reason || 'unmanaged', detail: finding.detail || '',
+    configured: Boolean(finding.configured), legacyFound: finding.legacyFound || '',
+    suggestedRoot: finding.suggestedRoot || suggestedRootPath(candidate),
+  }
+  return {
+    mode: 'conflict', root: '', layout: null, desktopDir, configFile, conflict: info,
+    workspace: { status: 'conflict', id: null, title: '简历工作台', error: '' }, recordIndex: new Map(),
+    seeded: [], initialized: false, workspaceService: undefined, ctx: undefined,
+  }
+}
+
+function prepareRuntime() {
+  const desktopDir = resolveDesktopDir()
+  const configFile = rootConfigFile()
+  const startup = resolveInitialRoot({ desktopDir, configFile })
+  if (startup.kind === 'conflict') return conflictRuntime({ finding: startup, desktopDir, configFile })
+  if (startup.kind === 'existing') return runtimeFromManagedRoot(startup.root, { desktopDir, configFile, configured: startup.configured })
+  if (startup.kind === 'new') {
+    try {
+      const created = createManagedRoot(startup.root, TEMPLATES_DIR)
+      return runtimeFromManagedRoot(created.layout.root, { desktopDir, configFile, configured: startup.configured, initialized: created.initialized, seeded: created.seeded })
+    } catch (error) {
+      if (error instanceof RootConflictError) return conflictRuntime({ finding: { ...error.conflict, reason: error.conflict.reason || 'appeared', configured: startup.configured, legacyFound: startup.legacyFound }, desktopDir, configFile })
+      throw error
+    }
+  }
+  if (startup.kind === 'legacy') {
+    const base = createLayout(startup.root, 'v2')
+    const rt = {
+      mode: 'v2', root: base.root, layout: base, desktopDir, templatesDir: TEMPLATES_DIR, configFile, configured: false,
+      workspace: { status: 'pending', id: null, title: base.title, error: '' }, recordIndex: new Map(),
+      seeded: [], initialized: false, workspaceService: undefined, ctx: undefined,
+    }
+    refreshRecordIndex(rt)
+    return rt
+  }
+  throw new Error('无法确定工作台的数据位置。')
 }
 
 function registryFromContext(ctx) {
@@ -182,6 +224,68 @@ async function migrateRuntime(rt) {
   if (registry) await reconcileWorkspace(rt, registry, { allowRegister: true })
   else setWorkspace(rt, { status: 'pending', id: null, title: rt.layout.title, error: '' })
   return { migrated: true, root: rt.root, summary: result.summary, workspace: rt.workspace }
+}
+
+function rootConflictMessage(conflict) {
+  const where = conflict.candidate
+  if (conflict.reason === 'not-directory') return `发现一个与工作台同名的文件：${where}。它不是文件夹，工作台不会覆盖或移动它。请选择其他位置；如果需要使用这个名称，请先自行备份并重命名该文件。`
+  if (conflict.reason === 'unmanaged-empty') return `发现已存在的空文件夹：${where}。它没有工作台归属标识，工作台不会默认占用。已保留原文件夹，请选择其他位置。`
+  if (conflict.reason === 'unmanaged' || conflict.reason === 'appeared') return `发现已有文件夹：${where}。它不是由本工作台创建的（缺少工作台归属标识），里面可能有你的其他文件。为保护原文件，工作台没有向它写入任何内容。请保留它并选择其他位置。`
+  if (conflict.reason === 'managed-incomplete' || conflict.reason === 'marker-invalid' || conflict.reason === 'state-invalid') return `发现已有文件夹：${where}，其中的工作台标识或状态不完整、已损坏或来自不兼容的版本。工作台没有改写或重新初始化它，也不会用空白模板覆盖。请先完整备份，再选择其他位置。`
+  return `无法确认已有位置 ${where} 是否属于本工作台。为保护里面的文件，工作台没有向它写入任何内容。请先备份，再选择其他位置。`
+}
+
+function conflictState(rt) {
+  const conflict = rt.conflict
+  return {
+    rootState: 'conflict', pathMode: 'conflict', layoutVersion: LAYOUT_VERSION, title: '简历工作台',
+    root: '', jobs: [], proficiency: publicProficiency(), workspace: { status: 'conflict', id: null, title: '简历工作台', error: '' },
+    conflict: { ...conflict, message: rootConflictMessage(conflict) },
+  }
+}
+
+async function chooseRootLocation(rt, payload) {
+  if (rt.mode !== 'conflict') throw new Error('当前没有待处理的工作台位置冲突。')
+  const mode = payload?.mode
+  if (!['suggested', 'custom'].includes(mode)) throw new Error('请选择建议的新位置，或填写一个绝对路径。')
+  const target = mode === 'suggested' ? rt.conflict.suggestedRoot : path.resolve(cleanText(payload?.path, '工作台位置', 1000))
+  if (mode === 'custom' && !path.isAbsolute(String(payload?.path || '').trim())) throw new Error('工作台的新位置必须是绝对路径，例如 D:\\个人资料\\我的简历工作台。')
+  if (path.dirname(target) === target) throw new Error('不能把磁盘根目录用作工作台位置。')
+  if (path.resolve(target).toLowerCase() === path.resolve(rt.desktopDir).toLowerCase()) throw new Error('不能把整个桌面用作工作台位置。请选择一个子文件夹。')
+  if (payload?.migrateLegacy === true) {
+    if (!rt.conflict.legacyFound) throw new Error('没有找到可迁移的旧版“简历夹”资料。')
+    if (entryExists(target)) throw new Error(`迁移目标已经存在：${target}。没有移动或覆盖任何文件。请改选一个尚不存在的位置。`)
+    const legacyLayout = createLayout(rt.conflict.legacyFound, 'v2')
+    const result = migrateLegacyFiles({ legacyLayout, templatesDir: TEMPLATES_DIR, targetRoot: target })
+    writeRootLocation(rt.configFile, result.layout.root)
+    const next = runtimeFromManagedRoot(result.layout.root, { desktopDir: rt.desktopDir, configFile: rt.configFile, configured: true })
+    next.ctx = rt.ctx
+    runtime = next
+    const registry = registryFromContext(next.ctx)
+    if (registry) { next.workspaceService = registry; await reconcileWorkspace(next, registry) } else attachWorkspace(next.ctx, next)
+    return { root: next.root, rootState: 'managed', workspace: workspaceSnapshot(next), migration: { migrated: true, summary: result.summary } }
+  }
+  const inspected = inspectRoot(target)
+  let next
+  if (inspected.kind === 'absent') {
+    try {
+      const created = createManagedRoot(target, TEMPLATES_DIR)
+      next = runtimeFromManagedRoot(created.layout.root, { desktopDir: rt.desktopDir, configFile: rt.configFile, configured: true, initialized: created.initialized, seeded: created.seeded })
+    } catch (error) {
+      if (error instanceof RootConflictError) throw new Error(`新位置在初始化前发生了变化：${error.message} 已保留那个位置，请重新选择。`)
+      throw error
+    }
+  } else if (inspected.kind === 'managed') {
+    next = runtimeFromManagedRoot(inspected.root, { desktopDir: rt.desktopDir, configFile: rt.configFile, configured: true })
+  } else {
+    throw new Error(`这个位置已存在，且不能确认是本工作台的数据目录：${target}。没有向它写入任何内容，请换一个位置。`)
+  }
+  writeRootLocation(rt.configFile, next.root)
+  next.ctx = rt.ctx
+  runtime = next
+  const registry = registryFromContext(next.ctx)
+  if (registry) { next.workspaceService = registry; await reconcileWorkspace(next, registry) } else attachWorkspace(next.ctx, next)
+  return { root: next.root, rootState: 'managed', workspace: workspaceSnapshot(next), migration: null }
 }
 
 // ---------------------------------------------------------------------------
@@ -690,7 +794,7 @@ function jobToolDefinition() {
 function photoDataUrlOf(profile) { try { return photoDataUrl(profile) } catch { return '' } }
 
 const COMMAND_ACTIONS = [
-  'state', 'generate', 'open', 'save_profile', 'save_material', 'resolve_conflict', 'upsert_entity', 'archive_entity', 'ensure_workspace', 'migrate_v2',
+  'state', 'choose_root', 'generate', 'open', 'save_profile', 'save_material', 'resolve_conflict', 'upsert_entity', 'archive_entity', 'ensure_workspace', 'migrate_v2',
   'save_basics', 'save_profile_entry', 'archive_profile_entry', 'restore_profile_entry', 'save_photo', 'edit_material',
 ]
 function parseCommandInput(rawInput) {
@@ -707,12 +811,19 @@ function workspaceSnapshot(rt) {
 }
 
 async function commandResult(action, payload, agent) {
-  const rt = requireRuntime(), layout = rt.layout
+  if (action === 'choose_root') {
+    if (!runtime) throw new Error('简历工作台还没有初始化。')
+    return await chooseRootLocation(runtime, payload)
+  }
+  const rt = action === 'state' && runtime && runtime.mode === 'conflict' ? runtime : requireRuntime()
   if (action === 'state') {
+    if (rt.mode === 'conflict') return conflictState(rt)
+    const layout = rt.layout
     const profile = readProfile(), material = readMaterial()
     const migration = rt.mode === 'v2' ? { available: true, target: path.join(rt.desktopDir, DEFAULT_ROOT_NAME), from: rt.root } : rt.migration ? { available: false, completed: true, ...rt.migration } : { available: false }
-    return { profile, material, skillViews: skillViews(material), proficiency: publicProficiency(), jobs: listJobs(), root: rt.root, photoDataUrl: photoDataUrl(profile), workspace: workspaceSnapshot(rt), pathMode: rt.mode, layoutVersion: layout.layoutVersion, title: layout.title, migration }
+    return { rootState: 'managed', profile, material, skillViews: skillViews(material), proficiency: publicProficiency(), jobs: listJobs(), root: rt.root, photoDataUrl: photoDataUrl(profile), workspace: workspaceSnapshot(rt), pathMode: rt.mode, layoutVersion: layout.layoutVersion, title: layout.title, migration }
   }
+  const layout = rt.layout
   if (action === 'generate') return { job: publicJob(createJob(agent, payload)) }
   if (action === 'open') {
     const task = readTask(payload?.id)
@@ -760,7 +871,9 @@ export function apply(ctx) {
   try {
     runtime = prepareRuntime()
     runtime.ctx = ctx
-    attachWorkspace(ctx, runtime)
+    if (runtime.mode === 'conflict') {
+      runtime.workspace = { status: 'conflict', id: null, title: '简历工作台', error: '' }
+    } else attachWorkspace(ctx, runtime)
   } catch (error) {
     runtime = { fatal: error instanceof Error ? error : new Error(String(error)), layout: null, mode: 'error', root: '', recordIndex: new Map(), workspace: { status: 'failed', id: null, title: APP_NAME, error: '' }, migrationWarnings: [] }
   }

@@ -136,3 +136,15 @@ test('Star 邀请是装订栏底部的暖纸书签，不悬浮、不抢占主操
   assert.ok(source.includes("h('div', { className: 'rw-binder-bottom' }, starInvite, binderFoot)"))
   assert.ok(source.includes("className: 'rw-star-text' }, '让更多求职者发现它。'"))
 })
+
+test('同名目录冲突使用独立只读面板，必须由用户点击才另选位置或迁移', () => {
+  for (const marker of [
+    "state.rootState === 'conflict'", '工作台没有向这个已有位置写入任何内容', "'rw-panel rw-root-conflict'",
+    "className: 'rw-root-path'", "callHost(ctx, sid, 'choose_root', payload)", "migrateLegacy: true",
+    '原文件夹保持原样',
+  ]) assert.ok(source.includes(marker), `缺少目录保护界面：${marker}`)
+  assert.match(source, /const tabs = isConflict \? null : h\('nav'/)
+  assert.ok(source.includes('conflict.suggestedRoot'))
+  assert.ok(source.includes("mode: 'custom'"))
+  assert.doesNotMatch(source, /setRootPathDraft\([^\n]*conflict\.candidate/, '不得预填写或触碰原目录')
+})

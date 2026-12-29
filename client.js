@@ -497,6 +497,8 @@ window.__ModuleLoader__.load({
       const [submitError, setSubmitError] = useState('')
       const [opening, setOpening] = useState('')
       const [starInviteState, setStarInviteState] = useState(readStarInviteState)
+      const [rootPathDraft, setRootPathDraft] = useState('')
+      const [rootAction, setRootAction] = useState('')
       const sid = lastSessionId
       const editorPanelRef = React.useRef(null)
       const editorReturnFocusRef = React.useRef(null)
@@ -667,6 +669,18 @@ window.__ModuleLoader__.load({
       }
       async function openOutput(job) { setSubmitError(''); setOpening(job.id); try { await callHost(ctx, sid, 'open', { id: job.id }) } catch (error) { setSubmitError(error instanceof Error ? error.message : String(error)) } finally { setOpening('') } }
       async function reRegisterWorkspace() { try { await act('ensure_workspace', {}, '已重新添加到 DSH 工作区。') } catch { /* shown above */ } }
+      async function chooseRoot(payload, actionKey) {
+        if (busy) return
+        setBusy(true); setRootAction(actionKey); setActionError(''); setGuidance(null); dismissToast()
+        try {
+          const result = await callHost(ctx, sid, 'choose_root', payload)
+          const message = result.migration && result.migration.migrated
+            ? `旧版资料已完整备份、校验并迁移到：${result.root}。旧“简历夹”没有改动；请从左侧打开新工作区里的会话。`
+            : `工作台现在使用：${result.root}。原文件夹保持原样；请从左侧打开对应工作区里的会话。`
+          setGuidance({ id: ++noticeSeqRef.current, message }); setRootPathDraft(''); setReload(n => n + 1)
+        } catch (error) { setActionError(error instanceof Error ? error.message : String(error)) }
+        finally { setBusy(false); setRootAction('') }
+      }
       async function migrateLegacy() { if (!window.confirm('将把事实库、照片和投递记录迁移到桌面的“我的简历工作台”。会先在新区完整备份旧资料，旧目录不会改动；完成后请在新工作区打开一个会话。确定迁移吗？')) return; try { await act('migrate_v2', {}, '已迁移到“我的简历工作台”。旧资料已备份保留，请从左侧打开新工作区中的一个会话。', { durable: true }) } catch { /* shown above */ } }
 
       const header = h('header', { className: 'rw-brand' },
@@ -677,15 +691,44 @@ window.__ModuleLoader__.load({
       const binderFoot = h('div', { className: 'rw-binder-foot' },
         h('span', { className: 'rw-local-badge' }, h('span', { className: 'rw-pulse' }), '事实库 · DSH 生成'),
         h('button', { type: 'button', className: 'rw-icon-button', onClick: refresh, disabled: loading, title: '重新读取资料库和任务状态', 'aria-label': '刷新工作台' }, h(Icon, { name: 'refresh', size: 15 }), h('span', null, '刷新')))
-      const starInvite = h(StarInvite, { state: starInviteState, onVisit: () => updateStarInvite('compact'), onDismiss: () => updateStarInvite('hidden') })
-      const tabs = h('nav', { className: 'rw-tabs', 'aria-label': '简历工作台功能' },
+      const isConflict = Boolean(state && state.rootState === 'conflict')
+      const starInvite = isConflict ? null : h(StarInvite, { state: starInviteState, onVisit: () => updateStarInvite('compact'), onDismiss: () => updateStarInvite('hidden') })
+      const tabs = isConflict ? null : h('nav', { className: 'rw-tabs', 'aria-label': '简历工作台功能' },
         h('button', { type: 'button', className: `rw-tab${tab === 'personal' ? ' is-active' : ''}`, onClick: () => setTab('personal'), 'aria-current': tab === 'personal' ? 'page' : undefined }, h(Icon, { name: 'user', size: 17 }), '个人信息'),
-        h('button', { type: 'button', className: `rw-tab${tab === 'material' ? ' is-active' : ''}`, onClick: () => setTab('material'), 'aria-current': tab === 'material' ? 'page' : undefined }, h(Icon, { name: 'book', size: 17 }), '职业素材库', h('span', { className: 'rw-tab-count' }, state ? ['skills', 'abilities', 'projects', 'experiences'].reduce((total, key) => total + state.material[key].filter(item => !item.archivedAt).length, 0) : 0)),
+        h('button', { type: 'button', className: `rw-tab${tab === 'material' ? ' is-active' : ''}`, onClick: () => setTab('material'), 'aria-current': tab === 'material' ? 'page' : undefined }, h(Icon, { name: 'book', size: 17 }), '职业素材库', h('span', { className: 'rw-tab-count' }, state && state.material ? ['skills', 'abilities', 'projects', 'experiences'].reduce((total, key) => total + state.material[key].filter(item => !item.archivedAt).length, 0) : 0)),
         h('button', { type: 'button', className: `rw-tab${tab === 'generate' ? ' is-active' : ''}`, onClick: () => setTab('generate'), 'aria-current': tab === 'generate' ? 'page' : undefined }, h(Icon, { name: 'spark', size: 17 }), '生成简历', h('span', { className: 'rw-tab-dot' }, 'DSH')))
 
       let body
       if (loading && !state) body = h('div', { className: 'rw-loading' }, h('span', { className: 'rw-spinner' }), '正在读取个人资料库…')
       else if (loadError && !state) body = h('div', { className: 'rw-alert is-error' }, h(Icon, { name: 'warning', size: 18 }), h('div', null, h('strong', null, '工作台暂时读不到数据'), h('p', null, loadError), h('button', { type: 'button', className: 'rw-button is-small', onClick: refresh }, '再试一次')))
+      else if (isConflict) {
+        const conflict = state.conflict, legacy = Boolean(conflict.legacyFound)
+        const suggestion = conflict.suggestedRoot, draft = rootPathDraft.trim()
+        const choiceButton = (key, payload, label, className = 'rw-primary') => h('button', { type: 'button', className, disabled: busy || (key.startsWith('custom') && !draft), onClick: () => chooseRoot(payload, key) }, rootAction === key ? '正在处理…' : label)
+        body = h('div', { className: 'rw-panel rw-root-conflict' },
+          h('section', { className: 'rw-form-card rw-root-guard' },
+            h('div', { className: 'rw-card-kicker' }, '数据位置保护'),
+            h('h2', null, '先确认工作台放在哪里'),
+            h('div', { className: 'rw-alert is-warn', role: 'alert' }, h(Icon, { name: 'warning', size: 18 }), h('div', null, h('strong', null, '工作台没有向这个已有位置写入任何内容'), h('p', null, conflict.message))),
+            h('p', { className: 'rw-field-help' }, '工作台不会删除、重命名或自动合并这个文件夹。请保留它，在下面选一个新位置；新资料会保存到那里，原文件夹保持原样。'),
+            legacy ? h('div', { className: 'rw-alert' }, h(Icon, { name: 'book', size: 17 }), h('div', null, h('strong', null, '同时发现了旧版“简历夹”里的资料'), h('p', null, '建议将旧版事实库、照片和投递记录完整备份并迁移到新位置。旧“简历夹”和当前同名文件夹都不会被改动。'))) : null,
+            h('div', { className: 'rw-root-choice' },
+              h('h3', null, legacy ? '方案一：把旧版资料迁到建议的新位置' : '方案一：使用建议的新位置'),
+              h('code', { className: 'rw-root-path' }, suggestion),
+              h('div', { className: 'rw-root-actions' },
+                legacy
+                  ? h(React.Fragment, null, choiceButton('suggested-migrate', { mode: 'suggested', migrateLegacy: true }, '迁移旧版资料到建议位置'), choiceButton('suggested-new', { mode: 'suggested' }, '跳过旧资料，新建空白工作台', 'rw-secondary'))
+                  : choiceButton('suggested-new', { mode: 'suggested' }, '在这里新建空白工作台'))),
+            h('div', { className: 'rw-root-choice' },
+              h('h3', null, '方案二：由我指定一个绝对路径'),
+              h('label', { className: 'rw-field' }, h('span', { className: 'rw-label' }, '新位置'), h('input', { type: 'text', className: 'rw-input', value: rootPathDraft, disabled: busy, spellCheck: false, placeholder: '例如 D:\\个人资料\\我的简历工作台', 'aria-label': '工作台的新位置', onChange: e => setRootPathDraft(e.target.value) })),
+              h('p', { className: 'rw-field-help' }, '位置必须尚不存在（父文件夹要已经存在），或者已经是本工作台管理的目录。不会接管其他已有文件夹。'),
+              h('div', { className: 'rw-root-actions' },
+                legacy
+                  ? h(React.Fragment, null, choiceButton('custom-migrate', { mode: 'custom', path: draft, migrateLegacy: true }, '将旧版资料迁移到这个位置'), choiceButton('custom-new', { mode: 'custom', path: draft }, '不迁移旧资料，在这里新建空白工作台', 'rw-secondary'))
+                  : choiceButton('custom-new', { mode: 'custom', path: draft }, '使用我填写的新位置', 'rw-secondary'))),
+            h('p', { className: 'rw-field-help' }, '原文件夹叫什么、在哪里，都可以原样保留。如果它其实是你以前的工作台，请先不要改动或删除；可以先完整备份，再联系维护者处理恢复。')))
+      }
       else if (state && tab === 'personal') {
         const p = state.profile, basics = p.basics || {}, open = (p.conflicts || []).filter(c => c.status === 'open')
         const basicKeys = [['name', '姓名'], ['phone', '电话'], ['email', '邮箱'], ['birth', '出生年月'], ['gender', '性别'], ['hometown', '籍贯']]
@@ -1557,6 +1600,15 @@ window.__ModuleLoader__.load({
         .rw-modal-actions { flex-wrap: wrap; }
         .rw-toast { right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: calc(100vw - 32px); }
       }
+      .rw-root-conflict { max-width: 920px; margin: 0 auto; }
+      .rw-root-guard h2 { margin: 4px 0 14px; font: 600 28px/1.35 var(--rw-serif); color: var(--rw-ink); }
+      .rw-root-guard .rw-alert { margin: 12px 0; }
+      .rw-root-guard .rw-alert p { margin: 4px 0 0; }
+      .rw-root-choice { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--rw-line); }
+      .rw-root-choice h3 { margin: 0 0 10px; font: 600 18px/1.45 var(--rw-serif); color: var(--rw-ink); }
+      .rw-root-path { display: block; margin: 8px 0 12px; padding: 10px 12px; overflow-wrap: anywhere; border: 1px solid var(--rw-line); border-radius: 8px; background: var(--rw-panel); color: var(--rw-ink-soft); font: 13px/1.6 var(--rw-mono); }
+      .rw-root-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+      .rw-root-choice .rw-field { max-width: 680px; }
       @media (prefers-reduced-motion: reduce) {
         .rw-root *, .rw-root *::before, .rw-root *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
       }
