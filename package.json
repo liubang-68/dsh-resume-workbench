@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-resume-workbench",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
-  "description": "A Windows-only resume workbench inside DSH with traceable career facts, per-job resume drafts, recoverable verified PDF delivery, and read-only environment diagnostics.",
+  "description": "A Windows-only resume workbench inside DSH with traceable career facts, per-job resume drafts, recoverable verified PDF delivery using a bundled validator, and read-only environment diagnostics.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -32,6 +32,7 @@
     "index.js",
     "client.js",
     "lib/*.js",
+    "lib/vendor/pdfjs/*",
     "templates/*.json",
     "templates/*.md",
     "cordis.patch.yml",

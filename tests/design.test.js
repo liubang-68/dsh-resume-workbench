@@ -153,10 +153,11 @@ test('生成条件用暖纸常驻面板说明能力边界，缺工具仍可维�
   for (const marker of [
     "'aria-label': '生成条件与本机工具检测'", '生成条件 · 本机自动检测', '当前只能维护资料',
     '可以先生成内容，暂不能交付 PDF', '可以生成完整简历', 'PDF 导出 · Microsoft Edge',
-    'PDF 校验 · Python / PyMuPDF', '对话模型', '未配置', '无法判断', '已找到', '可用',
+    'PDF 校验 · 内置引擎', '随插件离线运行，用于核对页数和可提取文字，不需要安装 Python',
+    'Python 后备解释器路径（可选）', '可选后备状态', '对话模型', '未配置', '无法判断', '已找到', '可用',
     '生成简历草稿（暂不能导出 PDF）', '重试导出 PDF', '取消等待中的任务',
     '草稿待导出', '需调整内容', '已核验交付 PDF', '已取消',
-    '高级：自定义 Edge 或 Python 路径（通常不需要）', '恢复自动检测', '复制命令',
+    '高级：自定义 Edge 路径或配置 Python 后备（通常不需要）', '恢复自动检测', '复制命令',
     '不会自动下载、安装或改动系统设置', '插件不读取或保存密钥', '不会替你做收费测试',
   ]) assert.ok(source.includes(marker), `缺少兼容性引导界面标记：${marker}`)
   assert.match(source, /callHost\(ctx, sid, 'refresh_capabilities', \{\}\)/)
@@ -170,6 +171,7 @@ test('生成条件用暖纸常驻面板说明能力边界，缺工具仍可维�
   assert.match(css, /\.rw-compat-rows\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/)
   assert.match(css, /\.rw-job-note\.is-draft\s*\{[^}]*var\(--rw-warning-soft\)/)
   assert.match(css, /\.rw-job-actions\s*\{/)
+  assert.match(css, /\.rw-compat-optional\s*\{/)
   const narrowStart = css.indexOf('@container rw-stage (max-width: 720px)')
   const smallStart = css.indexOf('@container rw-stage (max-width: 420px)')
   const narrow = css.slice(narrowStart, smallStart)

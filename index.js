@@ -24,6 +24,7 @@ import {
   summarizeModelCatalog, validatorInstallHint, writeCapabilityConfig,
 } from './lib/capabilities.js'
 import { PdfEnvironmentError, deliverPdf } from './lib/pdf-delivery.js'
+import { detectBuiltinPdfValidator } from './lib/pdf-validator.js'
 import {
   RootConflictError, createManagedRoot, ensureRootMarker, entryExists, inspectRoot, resolveInitialRoot,
   rootConfigFile, suggestedRootPath, writeRootLocation,
@@ -51,6 +52,7 @@ let runtime = null
 /** 自动化测试唯一替换执行器的接缝；生产环境始终使用真实探测与交付实现。 */
 export const capabilityHooks = {
   detectLocal: options => detectLocalCapabilities(options),
+  detectBuiltin: () => detectBuiltinPdfValidator(),
   summarizeModel: catalog => summarizeModelCatalog(catalog),
   deliverPdf: options => deliverPdf(options),
 }
@@ -95,13 +97,20 @@ async function probeCapabilities(rt, { force = false } = {}) {
       validator: { status: 'missing', reason: 'detection-failed', configured: false, attempts: [], detail: '自动检测 Python/PyMuPDF 时发生错误，请检查安装或在高级设置中指定解释器路径。' },
     }
   }
+  let builtin
+  try { builtin = capabilityHooks.detectBuiltin() } catch { builtin = { status: 'missing', engine: 'builtin', reason: 'builtin-assets-missing', label: '内置 PDF.js', detail: '内置 PDF 校验文件无法读取，请重新安装插件，或配置 Python/PyMuPDF 作为后备。' } }
+  const pythonOptional = local.validator
+  let validator
+  if (builtin.status === 'ready') validator = builtin
+  else if (pythonOptional && pythonOptional.status === 'ready') validator = { ...pythonOptional, label: 'Python/PyMuPDF（后备）', fallback: true, detail: `${builtin.detail || '内置校验器不可用。'} 已找到可用的 Python/PyMuPDF 后备。` }
+  else validator = { status: 'missing', engine: 'none', reason: pythonOptional?.reason || builtin.reason || 'validator-missing', attempts: pythonOptional?.attempts || [], detail: `${builtin.detail || '内置 PDF 校验器不可用。'} ${pythonOptional?.detail || ''}`.trim() }
   if (rt.capabilityRuntimeFailure) {
     const failure = rt.capabilityRuntimeFailure
     if (failure.component === 'edge') local.edge = { status: 'missing', reason: failure.code, runtimeFailure: true, configured: Boolean(local.edge?.configured), detail: failure.message }
-    if (failure.component === 'validator') local.validator = { status: 'missing', reason: failure.code, runtimeFailure: true, configured: Boolean(local.validator?.configured), attempts: [], detail: failure.message }
+    if (failure.component === 'validator') validator = { status: 'missing', reason: failure.code, runtimeFailure: true, engine: validator?.engine || 'none', configured: Boolean(validator?.configured || validator?.fallback), attempts: [], detail: failure.message }
   }
   const model = await probeModel(rt)
-  const result = { version: 1, checkedAt: nowIso(), model, edge: local.edge, validator: local.validator, settings: { edgePath: rt.capabilitySettings?.edgePath || '', pythonPath: rt.capabilitySettings?.pythonPath || '' } }
+  const result = { version: 1, checkedAt: nowIso(), model, edge: local.edge, validator, pythonOptional, builtinValidator: builtin, settings: { edgePath: rt.capabilitySettings?.edgePath || '', pythonPath: rt.capabilitySettings?.pythonPath || '' } }
   result.validator.installHint = validatorInstallHint(result.validator)
   Object.assign(result, chooseCapabilityMode(result))
   if (rt.capabilityConfigWarning) result.configWarning = rt.capabilityConfigWarning
@@ -866,7 +875,7 @@ async function updateJob(args) {
     }
     let validation
     try {
-      validation = performDelivery(task, caps)
+      validation = await performDelivery(task, caps)
     } catch (error) {
       if (error instanceof PdfEnvironmentError) {
         noteRuntimeCapabilityFailure(runtime, error)
@@ -910,7 +919,7 @@ async function retryExport(id) {
     task.lastExportAttemptAt = nowIso(); task.blockers = []
     let validation
     try {
-      validation = performDelivery(task, caps)
+      validation = await performDelivery(task, caps)
     } catch (error) {
       if (error instanceof PdfEnvironmentError) {
         noteRuntimeCapabilityFailure(rt, error)

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Resume workbench",
-    "description": "Maintain a traceable career fact library in DSH and generate job-specific one-page resumes. Editing works without extra software. Generation checks the configured model, Microsoft Edge, and Python/PyMuPDF separately: without PDF tools the checked draft is preserved and can be exported later without regenerating. Existing desktop folders are never adopted without a verified workbench marker.",
+    "description": "Maintain a traceable career fact library in DSH and generate job-specific one-page resumes. Editing works without extra software; drafting needs a configured DSH model and verified PDF delivery uses local Microsoft Edge plus a bundled offline PDF.js validator, so Python is not required. Without Edge the checked draft is preserved and can be exported later without regenerating. Existing folders are never adopted without a verified workbench marker.",
     "detail": "docs/DETAIL.md"
   }
 }

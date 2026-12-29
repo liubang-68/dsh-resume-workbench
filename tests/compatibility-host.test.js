@@ -37,16 +37,20 @@ function localCapabilities({ edge = 'ready', validator = 'ready' } = {}) {
   }
 }
 
-function setup(t, { local = localCapabilities(), catalog, delivery } = {}) {
+function setup(t, { local = localCapabilities(), catalog, delivery, builtin = 'missing' } = {}) {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-compat-host-')))
   const desktop = path.join(base, '桌面'), testHome = path.join(base, 'dsh-home'); fs.mkdirSync(desktop); fs.mkdirSync(testHome)
   const oldDesktop = process.env.RESUME_WORKBENCH_TEST_DESKTOP, oldHome = process.env.RESUME_WORKBENCH_TEST_HOME
   process.env.RESUME_WORKBENCH_TEST_DESKTOP = desktop; process.env.RESUME_WORKBENCH_TEST_HOME = testHome
   let localState = local
+  let builtinState = builtin
   let catalogState = catalog === undefined ? { default: { provider: 'test', model: 'test-model' }, routableProviders: ['test'], groups: [{ id: 'test', name: '测试提供方', models: [{ id: 'test-model', name: '测试模型' }] }], failures: [] } : catalog
   let present = true, deliveryHandler = delivery || (options => { fs.writeFileSync(options.outputPath, '%PDF-1.7 synthetic'); return { pages: 1, chars: 420, renderer: '测试替身' } })
   const calls = { delivery: [], local: [], catalog: 0 }
   host.capabilityHooks.detectLocal = options => { calls.local.push(options); return JSON.parse(JSON.stringify(localState)) }
+  host.capabilityHooks.detectBuiltin = () => builtinState === 'ready'
+    ? { status: 'ready', engine: 'builtin', label: '内置 PDF.js', version: '6.5.438', detail: '随插件分发，无需额外安装 Python 或 PyMuPDF。' }
+    : { status: 'missing', engine: 'builtin', reason: 'builtin-assets-missing', label: '内置 PDF.js', detail: '内置校验文件不完整（测试替身）。' }
   host.capabilityHooks.deliverPdf = options => { calls.delivery.push(options); return deliveryHandler(options) }
   t.after(() => {
     Object.assign(host.capabilityHooks, originalHooks)
@@ -71,6 +75,7 @@ function setup(t, { local = localCapabilities(), catalog, delivery } = {}) {
   return {
     base, desktop, testHome, root, ctx, calls,
     setLocal(next) { localState = next },
+    setBuiltin(next) { builtinState = next },
     setCatalog(next) { catalogState = next },
     setPresent(next) { present = next },
     setDelivery(next) { deliveryHandler = next },
@@ -238,4 +243,20 @@ test('自定义工具路径只保存本机非敏感路径，严格校验；损�
   const damaged = await h.cmd('state'); assert.match(damaged.capabilities.configWarning, /格式不正确/); assert.equal(damaged.capabilities.mode, 'ready')
   const profile = damaged.profile; profile.basics.name.value = '损坏配置下仍可保存'; assert.equal((await h.cmd('save_profile', { profile })).profile.basics.name.value, '损坏配置下仍可保存')
   const repaired = await h.cmd('set_capability_path', { tool: 'python', path: '' }); assert.equal(repaired.capabilities.configWarning || '', ''); assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).pythonPath, '')
+})
+
+test('内置 PDF.js 是默认校验引擎：没有 Python/PyMuPDF 也能完整生成并保存可选诊断', async t => {
+  const h = setup(t, { builtin: 'ready', local: localCapabilities({ validator: 'python-not-found' }) })
+  const state = await h.cmd('state')
+  assert.equal(state.capabilities.mode, 'ready'); assert.equal(state.capabilities.canDeliverPdf, true)
+  assert.equal(state.capabilities.validator.status, 'ready'); assert.equal(state.capabilities.validator.engine, 'builtin'); assert.equal(state.capabilities.validator.version, '6.5.438')
+  assert.equal(state.capabilities.validator.installHint || '', '')
+  assert.equal(state.capabilities.pythonOptional.status, 'missing'); assert.equal(state.capabilities.pythonOptional.reason, 'python-not-found')
+  assert.equal(state.capabilities.builtinValidator.status, 'ready')
+  const { agent, job, dir } = await createQueued(h); const htmlPath = writeDraft(dir)
+  const result = await h.tool('resume_job', { action: 'update', id: job.id, status: 'done', htmlPath })
+  assert.equal(result.draft, false); assert.equal(result.job.status, 'done'); assert.equal(result.job.hasOutput, true); assert.equal(agent.followups.length, 1)
+  assert.equal(h.calls.delivery.length, 1); assert.equal(h.calls.delivery[0].validator.engine, 'builtin')
+  assert.equal(fs.existsSync(path.join(dir, 'resume.pdf')), true)
+  assert.deepEqual(result.job.blockers, [])
 })

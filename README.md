@@ -2,19 +2,19 @@
 
 在 DeepSeek Harness（DSH）里维护一份可追溯的职业事实库，并针对具体岗位生成单页简历。它把「资料维护」「选材与撰写」「生成记录」分开：事实由你确认，生成过程必须引用已确认的事实，每次投递留下独立快照。
 
-> 当前版本仅支持 Windows 桌面上的 DSH。资料维护不依赖额外软件；自动生成需要当前 DSH 会话有可用模型，核验并交付最终 PDF 还需要本机 Microsoft Edge 与带有 PyMuPDF 的 Python。缺少 PDF 工具时可以先生成并保留草稿，补齐后无需重新生成即可重试导出。仓库只包含插件代码和空白模板，不包含任何人的简历、照片或投递记录。
+> 当前版本仅支持 Windows 桌面上的 DSH。资料维护不依赖额外软件；自动生成需要当前 DSH 会话有可用模型，自动交付最终 PDF 还需要本机 Microsoft Edge。PDF 的页数与文字校验由随插件分发的内置 PDF.js 离线完成，**普通用户不需要安装 Python、PyMuPDF 或单独配置校验器**。缺少 Edge 时可以先生成并保留草稿，补齐后无需重新生成即可重试导出。仓库只包含插件代码和空白模板，不包含任何人的简历、照片或投递记录。
 
 源码、问题反馈与版本发布：[github.com/liubang-68/dsh-resume-workbench](https://github.com/liubang-68/dsh-resume-workbench)。
 
-English summary: Resume Workbench is a Windows-only DSH plugin for maintaining structured, confirmed career facts and generating job-specific one-page resumes with traceable delivery records. It uses local Microsoft Edge and Python/PyMuPDF for PDF delivery.
+English summary: Resume Workbench is a Windows-only DSH plugin for maintaining structured, confirmed career facts and generating job-specific one-page resumes with traceable delivery records. Drafting needs a configured DSH model; verified PDF delivery uses local Microsoft Edge and a bundled offline PDF.js validator. Python/PyMuPDF is not required.
 
 ## 主要能力
 
 - **个人信息**：在暖纸档案界面中用表单维护基本资料、联系方式、教育、证书荣誉和证件照，并逐项决定是否展示。
 - **职业素材库**：维护技能、能力、项目和工作经历。项目保留同一份事实和可复用的角色视角；能力通过事实选择器关联证据，原始出处事实只读，纠错通过新增更正事实并保留关联。
 - **熟练度与证据**：技能只有「了解、熟悉、熟练、精通」四阶自评和中性「未评级」。熟练、精通在缺少有效事实关联时显示「待补证据」，对外只列技能名称；系统不会自动升降级，也不会用近义词绕过门槛。
-- **按岗位生成**：填写目标岗位、公司和 JD 后，任务进入当前 DSH 会话。模型读取已确认事实，先写选材清单，再撰写自包含 HTML；Host 校验选材引用，调用本机 Edge 导出 PDF，并检查是单页且文字可提取后交付。
-- **生成条件体检与可恢复草稿**：生成页分别检测当前 DSH 模型、Microsoft Edge、Python 与 PyMuPDF，并说明每项缺失时还能做什么。内容通过选材和 HTML 检查后会先保存为草稿；缺 PDF 工具时明确标为“待导出”，不算完成。补好环境后点击“重试导出”直接复用已检查的 HTML，不重新调用模型。也可指定本机 `msedge.exe` 或 `python.exe` 的绝对路径，设置只保存在 DSH 数据目录。
+- **按岗位生成**：填写目标岗位、公司和 JD 后，任务进入当前 DSH 会话。模型读取已确认事实，先写选材清单，再撰写自包含 HTML；Host 校验选材引用，调用本机 Edge 导出 PDF，并由内置离线 PDF.js 检查是单页且文字可提取后交付。
+- **生成条件体检与可恢复草稿**：生成页分别检测当前 DSH 模型、Microsoft Edge 与内置 PDF 校验器，并说明每项缺失时还能做什么。内容通过选材和 HTML 检查后会先保存为草稿；缺 Edge 时明确标为“待导出”，不算完成。补好环境后点击“重试导出”直接复用已检查的 HTML，不重新调用模型。可指定本机 `msedge.exe` 的绝对路径；Python/PyMuPDF 只保留为可选后备，不是普通用户的安装前提。设置只保存在 DSH 数据目录。
 - **取消等待任务**：模型调用失败或长时间停在等待、处理中时，可以取消该任务；插件会拒绝它迟到的完成或失败更新，不删除已保存的事实和其他成品。
 - **可追溯记录**：每次生成有独立目录，保留岗位与 JD 快照、选材清单、HTML 和最终 PDF。完成的历史记录不会回流成新事实。
 - **可恢复编辑**：保存前保留上一版，覆盖冲突由版本检查拒绝；条目支持停用和恢复，旧版「简历夹」资料只有在用户明确发起迁移时才搬迁。
@@ -25,23 +25,24 @@ English summary: Resume Workbench is a Windows-only DSH plugin for maintaining s
 ## 环境要求
 
 - Windows 桌面版 DSH。本版本基于 DSH `0.3.0-rc.5` 开发与测试，插件清单声明的宿主范围为 `^0.3.0-rc.5`。
-- **仅维护个人信息和职业素材**：没有模型、Edge 或 Python 也能安装、填写、编辑、保存、迁移资料。
+- **仅维护个人信息和职业素材**：没有模型、Edge 或可选 Python 也能安装、填写、编辑、保存、迁移资料。
 - **由 AI 生成简历内容**：当前 DSH 会话需要已配置可路由的模型；可以是云端模型，不要求本机显卡或本地部署。插件本身不调用另一个模型、外部知识库或独立服务。
-- **自动交付最终 PDF**：本机需要 Microsoft Edge（标准安装、环境变量指向的安装或 Windows App Paths，也可在界面中指定 `msedge.exe` 的绝对路径），以及在 DSH 环境可调用并能成功 `import pymupdf` 的 Python 3。检测会尝试 `py -3`、`python`、`python3` 或用户指定的 `python.exe`。
+- **自动交付最终 PDF**：本机需要 Microsoft Edge（标准安装、环境变量指向的安装或 Windows App Paths，也可在界面中指定 `msedge.exe` 的绝对路径）。页数与文字核验由插件包内的 Mozilla PDF.js `6.5.438` 离线完成，不依赖系统 Python、PyMuPDF 或网络。
+- **可选后备**：插件仍会只读诊断已有的 Python/PyMuPDF。仅当内置校验文件损坏或缺失时，才尝试把它作为后备；普通用户不需要为此安装任何东西。可指定 `python.exe` 或检查诊断状态，详见生成页的高级设置。
 - Noto Serif SC 与 Noto Sans SC 用于预期的暖纸档案排版；未安装时界面会回退到系统字体，不请求外部字体服务。
 
 ### 缺条件时会发生什么
 
 | 当前条件 | 可以做什么 | 还缺什么 |
 | --- | --- | --- |
-| 三项齐全 | 生成并交付经过单页和可提取文字核验的 PDF | — |
-| 模型已配置，缺 Edge 或 PDF 校验器 | 正常维护资料；AI 生成选材和 HTML 并保存为草稿 | 不能得到标记完成的 PDF；补齐工具后重试导出，无需重新生成 |
+| 模型已配置且 Edge 可用（内置校验器随包） | 生成并交付经过单页和可提取文字核验的 PDF | — |
+| 模型已配置，但缺 Edge（或安装包损坏且没有可用后备校验器） | 正常维护资料；AI 生成选材和 HTML 并保存为草稿 | 不能得到标记完成的 PDF；补齐 Edge 或重新安装插件后重试导出，无需重新生成 |
 | 模型不可用或未配置 | 正常维护和保存资料 | 不能创建 AI 生成任务；在 DSH 模型设置中配置后重新检测 |
 | 模型目录服务无法读取或暂时报错 | 如实显示“无法判断”，允许尝试生成；编辑不受影响 | 若上游调用失败，按 DSH 会话错误处理，并可取消等待中的任务 |
 
 “DSH 已配置模型”只表示模型目录报告了可路由项，不代表密钥、余额、网络或上游服务一定正常。插件不会读取或保存模型密钥，也不会为了检测发起收费请求。
 
-界面只提供检测结果、可复制的修复命令和自定义程序路径，**不会自动安装 Edge、Python 或 PyMuPDF，不会修改系统 PATH，也不会请求管理员权限**。例如检测到 Python 可用但缺少 PyMuPDF 时，应在运行 DSH 的同一环境中自行执行 `python -m pip install pymupdf`（如果实际可用的是 `py -3`，界面会显示对应命令），随后重新检测。Windows 正常自带 Edge；如果缺失，需要安装或修复 Microsoft Edge。
+界面只提供检测结果、可复制的修复命令和自定义程序路径，**不会自动安装 Edge、Python 或 PyMuPDF，不会修改系统 PATH，也不会请求管理员权限**。Windows 正常自带 Edge；如果缺失，需要自行安装或修复 Microsoft Edge。内置校验器已经随插件分发，不需要再运行 `pip install`。高级设置中的 Python 仅是后备：只有排查安装包损坏时才可能用到，界面会显示可选诊断状态。
 
 ## 安装与卸载
 
@@ -82,9 +83,9 @@ English summary: Resume Workbench is a Windows-only DSH plugin for maintaining s
 - 读取、创建和更新桌面工作台资料，调用 DSH 工作区服务登记工作区；
 - 调用本机 PowerShell 查询 Windows 已知桌面路径（查询失败时回退到当前用户的 `Desktop`）；
 - 只读查询 DSH 模型目录以显示模型是否已配置，不读取或记录凭据；
-- 读取本机 Edge、Python 和 PyMuPDF 的可执行位置与版本，兼容性设置保存在 DSH 自己数据目录的 `resume-workbench/capabilities.json`，只包含可选程序路径，不放进桌面简历资料；
+- 读取本机 Edge 的可执行位置，并可选探测 Python/PyMuPDF 作为后备诊断；兼容性设置保存在 DSH 自己数据目录的 `resume-workbench/capabilities.json`，只包含可选程序路径，不放进桌面简历资料；
 - 在条件齐全并交付时，以独立的临时 Edge 配置无头打开本次生成的自包含 HTML 导出候选 PDF，随后清理该临时配置；
-- 用选定的 Python 与 PyMuPDF 读取候选 PDF 的页数和文字长度；核验通过才原子改名为正式 `resume.pdf`；
+- 默认在插件进程内使用随包分发的 PDF.js 离线读取候选 PDF 的页数和文字长度；只有内置校验不可用时才尝试可选 Python/PyMuPDF 后备。核验通过才原子改名为正式 `resume.pdf`；
 - 在点击打开成品时调用 `explorer.exe` 定位文件。
 
 插件代码没有独立遥测、广告或外部网络服务，也没有把桌面资料上传到作者服务器的逻辑。环境检测只在本机进行，不上传报告；需要排障时由用户自行复制命令或错误信息。选择「生成简历」时，你的资料会作为当前 DSH 会话的上下文交给**你自己配置的模型提供方**处理，适用你的 DSH 与模型服务隐私设置。资料、备份、草稿和生成的 PDF 都应当按敏感文件保管。
@@ -92,7 +93,7 @@ English summary: Resume Workbench is a Windows-only DSH plugin for maintaining s
 ## 已知边界
 
 - **仅 Windows**：桌面解析、Edge 路径和资源管理器调用均面向 Windows；尚未支持 macOS、Linux 或其他浏览器导出。
-- **外部运行条件**：缺少 Microsoft Edge、Python 或 PyMuPDF 时，资料维护和 AI 草稿生成仍可用，但最终 PDF 不能交付；草稿会保留并标为“待导出”，不会伪装成已完成。插件不会自动安装这些软件，也不会静默改用其他浏览器或 Python。
+- **外部运行条件**：缺少 Microsoft Edge 时，资料维护和 AI 草稿生成仍可用，但最终 PDF 不能交付；草稿会保留并标为“待导出”，不会伪装成已完成。Python/PyMuPDF 缺失不影响内置校验或 PDF 交付。插件不会自动安装软件，也不会静默改用其他浏览器。
 - **单页硬门槛**：导出结果必须是一页且可提取足够文字，否则不会作为成品交付。内容过长时需要压缩或调整 HTML 后重试。
 - **模型与恢复边界**：模型配置“已就绪”只是本机结构性判断，上游错误仍需按 DSH 会话提示排查，等待中可取消。环境补齐后直接重试的是已通过内容检查的同一份 HTML；它若在检查后被改动，工作台会拒绝重试，需重新提交或重新生成。
 - **模型负责内容生成**：Host 确定性校验事实引用、展示等级和 PDF 结果，不替代本人审阅自由文本；选材是否贴切、措辞是否合适仍由你判断。
@@ -101,13 +102,13 @@ English summary: Resume Workbench is a Windows-only DSH plugin for maintaining s
 
 ## 开发与测试
 
-运行环境为 Node.js 22；插件本身没有第三方 npm 运行依赖，也不需要构建。
+运行环境为 Node.js `>=22.13`（GitHub Actions 使用 Node.js 22；DSH 自带运行时负责执行插件）。插件不需要安装 npm 依赖或构建；唯一随源码分发的第三方运行库是 `lib/vendor/pdfjs/` 下原样复制的 PDF.js `6.5.438`（Apache-2.0，许可证与来源见该目录）。
 
 ```powershell
 node --test
 ```
 
-测试覆盖桌面与目录归属、陌生目录零写入、安全初始化与并发抢占、位置选择持久化、旧版迁移、编辑与版本冲突、熟练度与证据投影、生成条件检测、草稿与重试导出、内容/环境错误分类、模型缺失和取消任务、Host 命令与工作区登记，以及界面结构和资源约定。自动化交付测试使用替身执行器，不依赖 CI 机器安装了 Edge 或 PyMuPDF；测试只在临时目录使用合成资料。GitHub Actions 在 Windows 上运行同一套测试。
+测试覆盖桌面与目录归属、陌生目录零写入、安全初始化与并发抢占、位置选择持久化、旧版迁移、编辑与版本冲突、熟练度与证据投影、生成条件检测、草稿与重试导出、内容/环境错误分类、模型缺失和取消任务、Host 命令与工作区登记，以及界面结构和资源约定。PDF 交付测试使用替身校验环境，另有一项在具备真实 Microsoft Edge 的 Windows 环境上验证内置 PDF.js 对中文单页 PDF 的页数与文字提取；不需要 Python/PyMuPDF。测试只在临时目录使用合成资料。GitHub Actions 在 Windows 上运行同一套测试。
 
 查看实际会进入 npm 包的文件：
 
