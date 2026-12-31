@@ -15,7 +15,7 @@ function loadHelpers(localStorage) {
     localStorage: localStorage || { getItem() { return null }, setItem() {} },
   }
   vm.runInNewContext(source, { window, TextEncoder, btoa, setTimeout, clearTimeout })
-  assert.equal(definition.id, '@local/dsh-resume-workbench')
+  assert.equal(definition.id, '@liubang-68/dsh-resume-workbench')
   const reactStub = { createElement() {}, useState() {}, useEffect() {}, useRef() {} }
   const plugin = definition.factory(name => {
     if (name === 'react') return reactStub

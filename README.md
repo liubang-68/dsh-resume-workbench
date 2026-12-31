@@ -4,7 +4,7 @@
 
 > 当前版本仅支持 Windows 桌面上的 DSH。资料维护不依赖额外软件；自动生成需要当前 DSH 会话有可用模型，自动交付最终 PDF 还需要本机 Microsoft Edge。PDF 的页数与文字校验由随插件分发的内置 PDF.js 离线完成，**普通用户不需要安装 Python、PyMuPDF 或单独配置校验器**。缺少 Edge 时可以先生成并保留草稿，补齐后无需重新生成即可重试导出。仓库只包含插件代码和空白模板，不包含任何人的简历、照片或投递记录。
 
-源码、问题反馈与版本发布：[github.com/liubang-68/dsh-resume-workbench](https://github.com/liubang-68/dsh-resume-workbench)。
+源码、问题反馈与版本发布：[github.com/liubang-68/dsh-resume-workbench](https://github.com/liubang-68/dsh-resume-workbench)。正式 npm 包：[`@liubang-68/dsh-resume-workbench`](https://www.npmjs.com/package/@liubang-68/dsh-resume-workbench)。
 
 English summary: Resume Workbench is a Windows-only DSH plugin for maintaining structured, confirmed career facts and generating job-specific one-page resumes with traceable delivery records. Drafting needs a configured DSH model; verified PDF delivery uses local Microsoft Edge and a bundled offline PDF.js validator. Python/PyMuPDF is not required.
 
@@ -46,7 +46,9 @@ English summary: Resume Workbench is a Windows-only DSH plugin for maintaining s
 
 ## 安装与卸载
 
-插件收录后，在 DSH 的「插件 → 插件市场」搜索「简历工作台」，通过插件卡片安装并启用。市场会使用 [Releases](https://github.com/liubang-68/dsh-resume-workbench/releases) 中的预构建包；若你从源码试用，请交给 DSH 的本地插件安装入口，不要把源码目录当成个人资料目录。
+在 DSH 的「插件 → 插件市场」搜索「简历工作台」，或在插件管理入口使用 npm 包名 `@liubang-68/dsh-resume-workbench` 安装并启用。市场条目使用 npm 映射后，安装包来自 npm registry；[GitHub Releases](https://github.com/liubang-68/dsh-resume-workbench/releases) 保留版本说明、历史附件和应急直装包。本插件是运行在 Windows 版 DSH 内的插件，不是独立命令，无需也不应通过全局 `npm install -g` 安装。若你从源码试用，请交给 DSH 的本地插件安装入口，不要把源码目录当成个人资料目录。
+
+从早期的 GitHub Release 附件或 `@local/dsh-resume-workbench` 本地链接升级时，请先在 DSH 里停用并替换旧副本，再安装公开 npm 包，确认只保留一个启用的「简历工作台」。不要同时启用旧、新包名；替换或卸载插件不会删除桌面上的简历资料，新版本会继续识别原工作台的归属标识。已有资料无需导入、迁移或重建。
 
 启用后，在左侧栏打开「简历工作台」。首次启用会在当前 Windows 用户的真实桌面创建 `我的简历工作台`，并尝试登记为 DSH 工作区；桌面被 OneDrive 重定向时按 Windows 已知文件夹定位。
 
@@ -114,7 +116,10 @@ node --test
 
 ```powershell
 npm pack --dry-run
+npm run verify:package
 ```
+
+`verify:package` 会核对 npm 实际打包清单、包身份和禁止入包的内容。维护者发布新版本时还需遵循 [发布说明](docs/RELEASING.md)；该说明不属于随包分发的用户文档。
 
 ## 许可证
 

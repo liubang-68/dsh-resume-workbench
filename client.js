@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-resume-workbench',
+  id: '@liubang-68/dsh-resume-workbench',
   factory(require) {
     const React = require('react')
     const h = React.createElement

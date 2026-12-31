@@ -1,9 +1,15 @@
 {
-  "name": "@local/dsh-resume-workbench",
-  "version": "0.9.0",
-  "private": true,
+  "name": "@liubang-68/dsh-resume-workbench",
+  "version": "0.9.1",
   "description": "A Windows-only resume workbench inside DSH with traceable career facts, per-job resume drafts, recoverable verified PDF delivery using a bundled validator, and read-only environment diagnostics.",
   "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "resume",
+    "cv",
+    "windows"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/liubang-68/dsh-resume-workbench.git"
@@ -20,7 +26,11 @@
     "dsh": "^0.3.0-rc.5"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "verify:package": "node scripts/verify-package.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "exports": {
     ".": "./index.js",

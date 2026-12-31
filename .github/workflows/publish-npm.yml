@@ -1,0 +1,47 @@
+name: Publish to npm
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'liubang-68/dsh-resume-workbench'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Upgrade npm for trusted publishing
+        run: npm install --global npm@11
+      - name: Run tests
+        run: npm test
+      - name: Verify the exact npm package allowlist
+        run: npm run verify:package
+      - name: Check release tag and existing publication
+        id: release
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json
+          if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -ne "v$($pkg.version)") {
+            throw "Release tag $env:GITHUB_REF_NAME does not match package version $($pkg.version)."
+          }
+          npm view "$($pkg.name)@$($pkg.version)" version --json 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            "exists=true" >> $env:GITHUB_OUTPUT
+            Write-Host "This version is already on npm; the publish step will be skipped."
+          } else {
+            "exists=false" >> $env:GITHUB_OUTPUT
+          }
+      - name: Publish with OIDC trusted publishing and provenance
+        if: steps.release.outputs.exists != 'true'
+        run: npm publish --access public --provenance
