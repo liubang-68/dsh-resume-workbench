@@ -32,7 +32,7 @@
 3. 审阅 `git diff` 和待发布文件，提交版本改动，通过正常流程推送到 `main`。
 4. 推送与版本匹配的标签，例如 `v0.9.2`，观察 Publish to npm 工作流成功。
 5. 用 `npm view @liubang-68/dsh-resume-workbench@<version> version dist.integrity dist.attestations` 核对公开结果；在 registry 下载实际附件复验。
-6. 创建 GitHub Release，写入用户可见的变更说明，并附同一版本已构建的 `.tgz` 作为直装镜像；然后按需提交市场映射更新。市场条目映射到 npm 后通常无需每版重提。
+6. 创建 GitHub Release，写入用户可见的变更说明，并附同一版本已构建的 `.tgz` 作为直装镜像。官方目录会从 registry 自动发现 npm 映射，不要每版向目录手写字段或另建卡片。
 
 GitHub Actions 自带的 npm 旧版本可能不支持可信发布。工作流安装 npm 11 系列；npm 官方要求 npm CLI 至少 11.5.1、Node 至少 22.14，并且只支持 GitHub 托管的 runner 与公开仓库。若官方要求变化，以发布前核验的版本为准并固定到已测试的精确版本。
 
@@ -44,13 +44,15 @@ Trusted Publishing 只能绑定已经存在的 npm 包。因此新包名的首�
 
 ## 官方市场映射
 
-npm 发布和 GitHub Release 完成之后，向 `awesome-dsh-plugin/awesome-dsh-plugin` 更新现有 `dsh-resume-workbench` 条目的包来源，把 npm 字段指向 `@liubang-68/dsh-resume-workbench`，不另建重复卡片，不直接编辑站点生成的 `plugins.json`。市场是否以及何时采用 npm 字段由上游评审和发布流程决定。
+按上游 2026-12-31 的投稿说明，npm 映射不需要作者通知，也不得在条目 YAML 中手写 `npm:` 字段。目录维护者会从 registry 自动探测，并同时校验：默认分支的 `package.json` 名称指向已发布包，且**已发布版本**的 `repository` 字段指回目录收录的仓库。
 
-映射生效后检查公开目录：`npm` 等于正式包名、`version` 等于 npm 最新稳定版、下载字段来自 npm。再在 DSH 市场刷新查看版本。npm 下载量不是活跃用户数，也不会把历史 GitHub 附件下载计入 npm。
+因此公开版本的 `package.json` 必须合并到默认分支 `main`，且新版本的 registry 元数据中 `repository.url` 仍指向 `https://github.com/liubang-68/dsh-resume-workbench.git`。发布后先核验 registry 版本和 tarball 已可取，再让默认分支指向该版本。目录的夜间全量探测或定向刷新取得映射后，公开目录中的 `npm` 应为正式包名、`version` 应为 npm 最新稳定版、下载字段来自 npm；再在 DSH 市场刷新查看版本。是否何时完成依赖上游采集，不由本项目直接触发或控制。
+
+不要在目录中新增重复条目，不要手改生成的 `plugins.json`，也不要在映射生效前声称市场卡片已显示新版本。npm 下载量不是活跃用户数，也不会把历史 GitHub 附件下载计入 npm。
 
 ## 回退与事故处理
 
-- 原生安装验收失败：不合并市场映射，不切正式 profile；npm 包可弃用并发布修复 patch。
+- 原生安装验收失败：不把正式 profile 切到新版本，也不让市场条目继续推荐该版本；npm 包可弃用并发布修复 patch。
 - 发布内容错误或含敏感信息：立即停止后续发布步骤，按 npm 安全流程弃用或申请撤销并轮换可能暴露的凭证；不要假设撤销能收回缓存或已安装副本。不得用相同版本重发。
 - 上传成功但后续步骤超时：先查询 registry 确认版本是否已存在，再只补做未完成步骤，不重复发布。
 - 个人 profile 切换后异常：恢复原来的 profile 配置与 v0.9.0 本地链接并重启；桌面资料不随之回滚，因为发布和安装本来就不会改写资料。
